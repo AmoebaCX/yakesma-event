@@ -1477,6 +1477,31 @@
           load();
         }
 
+        // Kirim ulang email ke peserta. Yang dikirim mengikuti status: lunas → "Pembayaran diterima",
+        // gratis → "Pendaftaran berhasil", belum bayar → "Selesaikan pembayaran".
+        // Alamat tujuan ditampilkan dulu dan boleh dibetulkan; pembetulan ikut mengganti alamat di pendaftaran.
+        async function kirimUlangEmail(r) {
+          const jenis = r.payment_status === "paid" ? "Pembayaran diterima" : r.payment_status === "free" ? "Pendaftaran berhasil" : "Selesaikan pembayaran";
+          const lama = String(r.email || "").toLowerCase();
+          const v = prompt("Kirim ulang email \"" + jenis + "\" untuk " + r.ticket_code + " (" + r.name + ").\n\nAlamat tujuan (betulkan di sini kalau salah ketik):", /\.local$/.test(lama) ? "" : lama);
+          if (v === null) return;
+          const tujuan = v.trim().toLowerCase();
+          if (!/^\S+@\S+\.\S+$/.test(tujuan) || /\.local$/.test(tujuan)) { alert("Alamat email belum benar."); return; }
+          const berubah = tujuan !== lama;
+          if (berubah && !confirm("Alamat email pendaftaran " + r.ticket_code + " akan DIGANTI:\n\n" + (lama || "(kosong)") + "\nmenjadi\n" + tujuan + "\n\nPeserta memakai alamat baru ini untuk cek tiket dan setor lari. Lanjutkan?")) return;
+          setBusyId(r.id);
+          const res = await apiFetch("/api/registrations/" + r.id + "/resend-email", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(berubah ? { email: tujuan } : {}),
+          });
+          setBusyId(null);
+          const b = await res.json().catch(() => ({}));
+          if (res.status === 401) { location.reload(); return; }
+          if (!res.ok) { alert(b.error || "Gagal mengirim ulang email."); if (b.emailChanged) load(page); return; }
+          alert("Email \"" + jenis + "\" dikirim ke " + b.email + ".");
+          if (b.emailChanged) load(page);
+        }
+
         // Racepack: tandai diambil di RPC (cek kode tiket peserta dulu) / dikirim dengan nomor resi, atau batalkan tandanya.
         async function aturRacepack(r, next) {
           let note = null;
@@ -1589,6 +1614,13 @@
                             <td className="px-3 py-2">
                               <p className="font-semibold text-ink">{r.name}</p>
                               <p className="text-xs text-ink/50">{r.email} · {r.phone}</p>
+                              {(settled || (r.payment_status === "pending_transfer" && !r.payment_claimed_at)) && (
+                                <button disabled={busyId === r.id} onClick={() => kirimUlangEmail(r)}
+                                  title={r.payment_status === "paid" ? "Kirim ulang email Pembayaran diterima" : r.payment_status === "free" ? "Kirim ulang email Pendaftaran berhasil" : "Kirim ulang email Selesaikan pembayaran"}
+                                  className="mt-1 block rounded px-1.5 py-0.5 text-[10px] font-bold text-ink/40 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50">
+                                  Kirim ulang email
+                                </button>
+                              )}
                             </td>
                             <td className="px-3 py-2">
                               <p className="text-ink/80">{r.event_title}</p>
