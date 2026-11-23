@@ -94,7 +94,7 @@
           excerpt: "", about: [""], benefits: [""], featured: false,
           requiresShipping: false,
           donationEnabled: false, donationLabel: "", donationTitle: "", preLaunch: false,
-          runSubmission: false, runMinKm: 5, submissionEnd: "", certificateTemplate: "", certificateLayout: null,
+          runSubmission: false, runMinKm: 5, submissionEnd: "", certificateTemplate: "", certificateLayout: null, certificateTemplateAlt: "", certificateLayoutAlt: null,
           packages: [],
         };
       }
@@ -322,10 +322,24 @@
         runDate: { show: true, x: 50, y: 76, size: 2.2, color: "#5b6b63", align: "center", bold: false, label: "Tanggal lari: " },
         certificateNo: { show: true, x: 8, y: 92, size: 1.6, color: "#8a968f", align: "left", bold: false, label: "No. Sertifikat: " },
       };
+      // Bawaan template kedua ("nama saja"): hanya nama yang tampil.
+      const DEFAULT_CERT_LAYOUT_NAME_ONLY = Object.fromEntries(Object.keys(DEFAULT_CERT_LAYOUT).map((k) =>
+        [k, Object.assign({}, DEFAULT_CERT_LAYOUT[k], { show: k === "name" })]));
+      /** Nama di sertifikat: huruf besar hanya di awal kata ("RIFKI ALAUDDIN" / "rifki alauddin" → "Rifki Alauddin"),
+          juga setelah titik/tanda hubung ("m.soc.sc" → "M.Soc.Sc"). Gelar setelah koma dibiarkan seperti diketik
+          ("budi santoso, SE, MM" → "Budi Santoso, SE, MM"). Sinkron dengan index.html. */
+      function titleCaseName(name) {
+        const s = String(name || "").trim().replace(/\s+/g, " ");
+        const i = s.indexOf(",");
+        const head = i < 0 ? s : s.slice(0, i), tail = i < 0 ? "" : s.slice(i);
+        return head.toLowerCase()
+          .replace(/(^|[\s.\-(\/])(\p{L})/gu, (m, sep, ch) => sep + ch.toUpperCase())
+          .replace(/(^|\s)(ii|iii|iv)(?=\s|$)/gi, (m, sep, r) => sep + r.toUpperCase()) + tail;
+      }
       const SAMPLE_CERT = { name: "Nama Peserta Contoh", distanceKm: 5.02, durationSeconds: 1694, paceSeconds: 337, runDate: "2026-11-22", certificateNo: "YKS-AB12CD-1" };
 
       function certFieldText(key, c) {
-        if (key === "name") return c.name;
+        if (key === "name") return titleCaseName(c.name);
         if (key === "distance") return new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(c.distanceKm) + " km";
         if (key === "duration") return formatDurasi(c.durationSeconds);
         if (key === "pace") return formatPace(c.paceSeconds) + " /km";
@@ -393,8 +407,9 @@
         }
       }
 
-      function CertificateSettings({ template, layout, onChange }) {
-        const lay = layout || DEFAULT_CERT_LAYOUT;
+      function CertificateSettings({ template, layout, onChange, title, hint, defaultLayout }) {
+        const baseLayout = defaultLayout || DEFAULT_CERT_LAYOUT;
+        const lay = layout || baseLayout;
         const [selected, setSelected] = useState("name");
         const [preview, setPreview] = useState("");
         const [uploading, setUploading] = useState(false);
@@ -421,7 +436,7 @@
           const res = await uploadCertTemplate(file);
           setUploading(false);
           if (!res.ok) { setError(res.error); return; }
-          onChange(res.url, layout || DEFAULT_CERT_LAYOUT);
+          onChange(res.url, layout || baseLayout);
         }
         function setField(k, v) {
           onChange(template, Object.assign({}, lay, { [selected]: Object.assign({}, lay[selected], { [k]: v }) }));
@@ -436,11 +451,11 @@
 
         return (
           <div className="col-span-2 space-y-3 border-t border-brand-100 pt-3">
-            <p className="text-sm font-bold text-brand-dark">Sertifikat</p>
-            <p className="text-xs text-ink/55">
+            <p className="text-sm font-bold text-brand-dark">{title || "Sertifikat"}</p>
+            {hint ? <p className="text-xs text-ink/55">{hint}</p> : <p className="text-xs text-ink/55">
               Unggah desain sertifikat resmi yang <b>belum berisi nama/hasil</b> (JPG/PNG, idealnya A4 lanskap ~3508×2480px).
               Tanpa template, peserta mendapat desain bawaan. PDF khusus per peserta bisa diunggah di tab Hasil Lari.
-            </p>
+            </p>}
             <div className="flex flex-wrap items-center gap-3">
               <label className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-ink/70 hover:bg-slate-50">
                 {uploading ? "Mengunggah…" : template ? "Ganti Template" : "Unggah Template"}
@@ -806,6 +821,10 @@
                   </p>
                   <CertificateSettings template={ev.certificateTemplate || ""} layout={ev.certificateLayout || null}
                     onChange={(url, layout) => setEv((p) => ({ ...p, certificateTemplate: url, certificateLayout: layout }))} />
+                  <CertificateSettings template={ev.certificateTemplateAlt || ""} layout={ev.certificateLayoutAlt || null}
+                    title="Sertifikat versi nama saja (opsional)" defaultLayout={DEFAULT_CERT_LAYOUT_NAME_ONLY}
+                    hint={'Dipakai untuk peserta yang bukti larinya tidak menampilkan data lengkap. Tandai pesertanya di tab Hasil Lari, kolom Sertifikat. Tanpa template ini, semua peserta memakai template di atas.'}
+                    onChange={(url, layout) => setEv((p) => ({ ...p, certificateTemplateAlt: url, certificateLayoutAlt: layout }))} />
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">
@@ -2440,11 +2459,22 @@
           if (!res.ok) { const b = await res.json().catch(() => ({})); alert(b.error || "Gagal menyimpan."); return; }
           load();
         }
+        // Versi sertifikat per peserta: nama saja (bukti tidak menampilkan data lengkap) atau lengkap dengan hasil lari.
+        async function setVariant(item, nameOnly) {
+          setBusyId(item.id);
+          const res = await apiFetch("/api/runs/" + item.id, {
+            method: "PATCH", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ certNameOnly: nameOnly }),
+          });
+          setBusyId(null);
+          if (!res.ok) { const b = await res.json().catch(() => ({})); alert(b.error || "Gagal menyimpan."); return; }
+          load();
+        }
 
         function eksporPeringkat() {
           const rows = items.filter((i) => i.status === "accepted").sort((a, b) => a.rank - b.rank);
-          const header = ["Peringkat", "No. Sertifikat", "Nama Peserta", "Kode Tiket", "Pendaftar", "Email", "Telepon", "Jarak (km)", "Waktu", "Pace (/km)", "Tanggal Lari", "Aplikasi"];
-          const lines = [header.join(",")].concat(rows.map((r) => [r.rank, r.certificateNo, r.participantName, r.ticketCode, r.registrantName, r.email, r.phone, r.distanceKm, formatDurasi(r.durationSeconds), formatPace(r.paceSeconds), r.runDate, r.appName].map(csvCell).join(",")));
+          const header = ["Peringkat", "No. Sertifikat", "Versi Sertifikat", "Nama Peserta", "Kode Tiket", "Pendaftar", "Email", "Telepon", "Jarak (km)", "Waktu", "Pace (/km)", "Tanggal Lari", "Aplikasi"];
+          const lines = [header.join(",")].concat(rows.map((r) => [r.rank, r.certificateNo, r.certNameOnly ? "Nama saja" : "Dengan hasil lari", r.participantName, r.ticketCode, r.registrantName, r.email, r.phone, r.distanceKm, formatDurasi(r.durationSeconds), formatPace(r.paceSeconds), r.runDate, r.appName].map(csvCell).join(",")));
           download("peringkat-" + slug + ".csv", "﻿" + lines.join("\n"), "text/csv;charset=utf-8");
         }
 
@@ -2573,7 +2603,14 @@
                               <a href={r.customCertificateUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand hover:underline">PDF khusus ↗</a>
                               <button disabled={busyId === r.id} onClick={() => hapusSertifikat(r)} className="ml-2 text-orange hover:underline disabled:opacity-50">hapus</button>
                             </React.Fragment>
-                          ) : <span className="text-ink/45">Otomatis</span>}
+                          ) : (
+                            <React.Fragment>
+                              <span className={r.certNameOnly ? "font-semibold text-orange" : "text-ink/60"}>{r.certNameOnly ? "Nama saja" : "Dengan hasil lari"}</span>
+                              <button disabled={busyId === r.id} onClick={() => setVariant(r, !r.certNameOnly)} className="ml-2 text-brand hover:underline disabled:opacity-50">
+                                {r.certNameOnly ? "jadikan lengkap" : "jadikan nama saja"}
+                              </button>
+                            </React.Fragment>
+                          )}
                           <p className="mt-0.5 font-mono text-[10px] text-ink/40">{r.certificateNo}</p>
                         </td>
                         <td className="px-3 py-2">
@@ -2592,6 +2629,9 @@
               </div>
             )}
             <p className="text-xs text-ink/45">Link screenshot berlaku 1 jam — klik "Muat ulang" kalau gambar tidak terbuka.</p>
+            {!((events.find((e) => e.slug === slug) || {}).certificateTemplateAlt) && (
+              <p className="text-xs text-ink/45">Template "nama saja" belum diunggah untuk event ini (Edit Event, bagian Sertifikat). Sebelum itu, peserta bertanda "Nama saja" tetap mendapat template utama.</p>
+            )}
           </div>
         );
       }

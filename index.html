@@ -3382,6 +3382,17 @@
       }
       /* Teks tiap kolom di atas template resmi. Sinkron dengan CERT_FIELDS di yakesma-api/src/lib/validate.ts
          dan certFieldText di admin/index.html. */
+      /** Nama di sertifikat: huruf besar hanya di awal kata ("RIFKI ALAUDDIN" / "rifki alauddin" → "Rifki Alauddin"),
+          juga setelah titik/tanda hubung ("m.soc.sc" → "M.Soc.Sc"). Gelar setelah koma dibiarkan seperti diketik
+          ("budi santoso, SE, MM" → "Budi Santoso, SE, MM"). Sinkron dengan admin/index.html. */
+      function titleCaseName(name) {
+        const s = String(name || "").trim().replace(/\s+/g, " ");
+        const i = s.indexOf(",");
+        const head = i < 0 ? s : s.slice(0, i), tail = i < 0 ? "" : s.slice(i);
+        return head.toLowerCase()
+          .replace(/(^|[\s.\-(\/])(\p{L})/gu, (m, sep, ch) => sep + ch.toUpperCase())
+          .replace(/(^|\s)(ii|iii|iv)(?=\s|$)/gi, (m, sep, r) => sep + r.toUpperCase()) + tail;
+      }
       function certFieldText(key, c) {
         if (key === "name") return c.name;
         if (key === "distance") return formatKm(c.distanceKm);
@@ -3724,8 +3735,11 @@
         async function cert(format) {
           setCertBusy(format); setCertError("");
           try {
+            // Bukti lari tidak menampilkan data lengkap (ditandai admin) → template kedua "nama saja", kalau event punya.
+            const evCfg = getEvent(access.event.slug) || {};
+            const nameOnly = !!submission.certNameOnly && !!evCfg.certificateTemplateAlt;
             await downloadCertificate({
-              name: submission.participantName,
+              name: titleCaseName(submission.participantName),
               eventTitle: access.event.title,
               periodText: "Lari Virtual · " + formatTanggalRange(access.event.date, access.event.dateEnd),
               distanceKm: submission.distanceKm,
@@ -3733,8 +3747,8 @@
               paceSeconds: submission.paceSeconds,
               runDate: submission.runDate,
               certificateNo: submission.certificateNo,
-              template: (getEvent(access.event.slug) || {}).certificateTemplate || "",
-              layout: (getEvent(access.event.slug) || {}).certificateLayout || null,
+              template: (nameOnly ? evCfg.certificateTemplateAlt : evCfg.certificateTemplate) || "",
+              layout: (nameOnly ? evCfg.certificateLayoutAlt : evCfg.certificateLayout) || null,
             }, format);
           } catch (e) {
             setCertError("Gagal membuat sertifikat. Coba lagi atau gunakan browser lain.");
