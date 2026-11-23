@@ -904,7 +904,24 @@
       // Tambahan per jersey ukuran 2XL ke atas: rata Rp30.000 (tidak berlipat untuk 3XL/4XL). Harus sama dengan server.
       const SHIRT_BIG_SURCHARGE = 30000;
       const SHIRT_SIZE_SURCHARGE = { S: 0, M: 0, L: 0, XL: 0, "2XL": SHIRT_BIG_SURCHARGE, "3XL": SHIRT_BIG_SURCHARGE, "4XL": SHIRT_BIG_SURCHARGE };
-      const SHIRT_SLEEVES = [["pendek", "Lengan pendek"], ["panjang", "Lengan panjang"]];
+      const SLEEVE_KEYS = ["pendek", "panjang"];
+      const SLEEVE_NAME = { pendek: "Lengan pendek", panjang: "Lengan panjang" };
+      /** Tipe lengan jersey yang ditawarkan event + tambahan harganya per jersey. Data lama hanya punya
+       *  sleeveChoice (dua tipe, harga sama). Harus sama dengan server (yakesma-api/src/lib/sleeves.ts). */
+      function sleeveOptionsOf(e) {
+        const raw = e && e.sleeveOptions && typeof e.sleeveOptions === "object" ? e.sleeveOptions : null;
+        const one = (k) => {
+          const o = raw && raw[k] && typeof raw[k] === "object" ? raw[k] : null;
+          return { active: raw ? !!(o && o.active) : !!(e && e.sleeveChoice), price: Math.max(0, Math.round(Number(o && o.price) || 0)) };
+        };
+        return { pendek: one("pendek"), panjang: one("panjang") };
+      }
+      /** { opts, kinds }: kinds = tipe yang aktif. Dua tipe → peserta memilih; satu → otomatis; kosong → tidak dicatat. */
+      function sleeveSetup(e, needsSizes) {
+        const opts = sleeveOptionsOf(e);
+        return { opts: opts, kinds: needsSizes ? SLEEVE_KEYS.filter((k) => opts[k].active) : [] };
+      }
+      const NO_SLEEVE = { opts: sleeveOptionsOf(null), kinds: [] };
       const COURIER = "POS Indonesia";
       /** Pratinjau ongkir POS Reguler dari tabel tarif di server. Total yang ditagih tetap dihitung server. */
       async function apiShippingQuote(shipping) {
@@ -1609,7 +1626,10 @@
       function titleCase(s) { return String(s || "").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()); }
 
       /** Satu pilihan ukuran jersey per peserta — dipakai racepack yang dikirim maupun yang diambil di RPC. */
-      function ShirtSizeFields({ shipping, setShipping, sizeChartImage, sleeveChoice }) {
+      function ShirtSizeFields({ shipping, setShipping, sizeChartImage, sleeve = NO_SLEEVE }) {
+        const sleeveChoice = sleeve.kinds.length > 1;
+        const fixedSleeve = sleeve.kinds.length === 1 ? sleeve.kinds[0] : "";
+        const pricedSleeves = sleeve.kinds.filter((k) => sleeve.opts[k].price > 0);
         const sizes = shipping.shirtSizes;
         const sleeves = shipping.shirtSleeves || [];
         const setSize = (i, v) => setShipping((s) => {
@@ -1653,14 +1673,20 @@
                   {sleeveChoice && (
                     <select value={sleeves[i] || ""} onChange={(e) => setSleeve(i, e.target.value)} className={selCls} aria-label={"Model lengan peserta " + (i + 1)}>
                       <option value="">Pilih lengan</option>
-                      {SHIRT_SLEEVES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                      {sleeve.kinds.map((k) => <option key={k} value={k}>{SLEEVE_NAME[k]}{sleeve.opts[k].price ? " (+" + formatRupiah(sleeve.opts[k].price) + ")" : ""}</option>)}
                     </select>
                   )}
                   </div>
                 </div>
               ))}
             </div>
-            <p className="mt-1.5 text-xs text-ink/50">Ukuran 2XL ke atas: tambahan {formatRupiah(SHIRT_BIG_SURCHARGE)} per jersey.{sleeveChoice ? " Lengan pendek dan panjang harganya sama." : ""}</p>
+            <p className="mt-1.5 text-xs text-ink/50">
+              {fixedSleeve ? "Jersey event ini " + SLEEVE_NAME[fixedSleeve].toLowerCase() + (sleeve.opts[fixedSleeve].price ? " (tambahan " + formatRupiah(sleeve.opts[fixedSleeve].price) + " per jersey)" : "") + ". " : ""}
+              Ukuran 2XL ke atas: tambahan {formatRupiah(SHIRT_BIG_SURCHARGE)} per jersey.
+              {sleeveChoice ? (pricedSleeves.length
+                ? " " + pricedSleeves.map((k) => SLEEVE_NAME[k] + ": tambahan " + formatRupiah(sleeve.opts[k].price) + " per jersey.").join(" ")
+                : " Lengan pendek dan panjang harganya sama.") : ""}
+            </p>
             {showSizeChart && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/80 p-4"
                 onClick={() => setShowSizeChart(false)}>
@@ -1677,7 +1703,7 @@
         );
       }
 
-      function ShippingFields({ shipping, setShipping, sizeChartImage, shipQuote, needsSizes = true, sleeveChoice = false }) {
+      function ShippingFields({ shipping, setShipping, sizeChartImage, shipQuote, needsSizes = true, sleeve = NO_SLEEVE }) {
         const [provinces, setProvinces] = useState([]);
         const [regencies, setRegencies] = useState([]);
         const [districts, setDistricts] = useState([]);
@@ -1805,7 +1831,7 @@
                 <PostalCodeStatus shipping={shipping} setPostal={setPostal} />
               </div>
               {needsSizes && (
-                <ShirtSizeFields shipping={shipping} setShipping={setShipping} sizeChartImage={sizeChartImage} sleeveChoice={sleeveChoice} />
+                <ShirtSizeFields shipping={shipping} setShipping={setShipping} sizeChartImage={sizeChartImage} sleeve={sleeve} />
               )}
               <div>
                 <label className="mb-1.5 block text-sm font-semibold text-brand-dark">Kurir</label>
@@ -2023,7 +2049,8 @@
         const needsShipping = hasRacepack && mode === "online";
         const needsPickup = hasRacepack && mode === "offline";
         const needsSizes = hasRacepack && (hasPkgs ? !!pkg && pkg.jersey : true);
-        const sleeveChoice = needsSizes && !!event.sleeveChoice;
+        const sleeve = sleeveSetup(event, needsSizes);
+        const sleeveChoice = sleeve.kinds.length > 1;
         const donationEnabled = !!event.donationEnabled;
         const donationRequired = donationEnabled && !!event.donationRequired;
         // Data lama (sebelum toggle minimal): donasi wajib selalu punya minimal.
@@ -2032,6 +2059,10 @@
         const shirtSurchargeTotal = needsSizes
           ? shipping.shirtSizes.reduce((sum, sz) => sum + (SHIRT_SIZE_SURCHARGE[sz] || 0), 0)
           : 0;
+        // Tambahan tipe lengan: dua tipe → sesuai pilihan tiap peserta; satu tipe → berlaku untuk semua jersey.
+        const sleeveSurchargeTotal = sleeveChoice
+          ? (shipping.shirtSleeves || []).slice(0, qty).reduce((sum, k) => sum + (sleeve.opts[k] ? sleeve.opts[k].price : 0), 0)
+          : sleeve.kinds.length === 1 ? sleeve.opts[sleeve.kinds[0]].price * qty : 0;
         const [shipQuote, setShipQuote] = useState(null); // null | {status:"loading"|"ok"|"error", fee, sla}
         const shippingFeeTotal = needsShipping && shipQuote && shipQuote.status === "ok" ? shipQuote.fee : 0;
         useEffect(() => {
@@ -2048,7 +2079,7 @@
           }, 300);
           return () => { stale = true; clearTimeout(t); };
         }, [needsShipping, shipping.province, shipping.city, shipping.district, shipping.postalCode]);
-        const grandTotal = unitPrice * qty + shirtSurchargeTotal + shippingFeeTotal + donation;
+        const grandTotal = unitPrice * qty + shirtSurchargeTotal + sleeveSurchargeTotal + shippingFeeTotal + donation;
 
         useEffect(() => {
           const acc = getAccount();
@@ -2349,6 +2380,12 @@
                     <span>{formatRupiah(shirtSurchargeTotal)}</span>
                   </div>
                 )}
+                {sleeveSurchargeTotal > 0 && (
+                  <div className="flex items-center justify-between text-sm text-ink/60">
+                    <span>Tambahan tipe lengan jersey</span>
+                    <span>{formatRupiah(sleeveSurchargeTotal)}</span>
+                  </div>
+                )}
                 {needsPickup && (
                   <div className="flex items-center justify-between text-sm text-ink/60">
                     <span>Racepack diambil di RPC</span>
@@ -2369,7 +2406,7 @@
             )}
             {needsShipping && (
               <div className="mt-4">
-                <ShippingFields shipping={shipping} setShipping={setShipping} sizeChartImage={event.sizeChartImage} shipQuote={shipQuote} needsSizes={needsSizes} sleeveChoice={sleeveChoice} />
+                <ShippingFields shipping={shipping} setShipping={setShipping} sizeChartImage={event.sizeChartImage} shipQuote={shipQuote} needsSizes={needsSizes} sleeve={sleeve} />
               </div>
             )}
             {needsPickup && (
@@ -2380,7 +2417,7 @@
                 </div>
                 <RpcDetails event={event} />
                 {needsSizes && (
-                  <ShirtSizeFields shipping={shipping} setShipping={setShipping} sizeChartImage={event.sizeChartImage} sleeveChoice={sleeveChoice} />
+                  <ShirtSizeFields shipping={shipping} setShipping={setShipping} sizeChartImage={event.sizeChartImage} sleeve={sleeve} />
                 )}
               </div>
             )}

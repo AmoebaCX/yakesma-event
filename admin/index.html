@@ -164,6 +164,19 @@
         return e.donationMinEnabled === undefined ? !!e.donationRequired : !!e.donationMinEnabled;
       }
 
+      const SLEEVE_KEYS = ["pendek", "panjang"];
+      const SLEEVE_NAME = { pendek: "Lengan pendek", panjang: "Lengan panjang" };
+      /** Tipe lengan jersey event + tambahan harganya. Data lama hanya punya sleeveChoice (dua tipe, harga sama).
+       *  Harus sama dengan server (yakesma-api/src/lib/sleeves.ts) dan yakesma-site/index.html. */
+      function sleeveOptionsOf(e) {
+        const raw = e && e.sleeveOptions && typeof e.sleeveOptions === "object" ? e.sleeveOptions : null;
+        const one = (k) => {
+          const o = raw && raw[k] && typeof raw[k] === "object" ? raw[k] : null;
+          return { active: raw ? !!(o && o.active) : !!(e && e.sleeveChoice), price: Math.max(0, Math.round(Number(o && o.price) || 0)) };
+        };
+        return { pendek: one("pendek"), panjang: one("panjang") };
+      }
+
       function Toggle({ label, checked, onChange }) {
         return (
           <button type="button" onClick={() => onChange(!checked)} className="flex items-center gap-3">
@@ -526,6 +539,15 @@
         const [ev, setEv] = useState(clone(initial));
         const [slugTouched, setSlugTouched] = useState(!!initial.slug);
         const set = (k, v) => setEv((p) => ({ ...p, [k]: v }));
+        // sleeveChoice ikut disimpan (= dua tipe aktif) karena situs versi lama masih membacanya.
+        const setSleeve = (k, patch) => setEv((p) => {
+          const cur = sleeveOptionsOf(p);
+          const next = { ...cur, [k]: { ...cur[k], ...patch } };
+          return { ...p, sleeveOptions: next, sleeveChoice: next.pendek.active && next.panjang.active };
+        });
+        const sleeveOpts = sleeveOptionsOf(ev);
+        const sleeveKinds = SLEEVE_KEYS.filter((k) => sleeveOpts[k].active);
+        const sleevePriceText = (k) => SLEEVE_NAME[k].toLowerCase() + (sleeveOpts[k].price ? " (+" + formatRupiah(sleeveOpts[k].price) + ")" : " (tanpa tambahan)");
 
         function setTitle(v) {
           setEv((p) => ({ ...p, title: v, slug: slugTouched ? p.slug : slugify(v) }));
@@ -651,12 +673,30 @@
               )}
               {(ev.requiresShipping || (ev.packages || []).some((p) => p.jersey)) && (
                 <div className="sm:col-span-2 rounded-xl border border-slate-200 p-4">
-                  <Toggle label="Pilihan lengan jersey (pendek / panjang)" checked={!!ev.sleeveChoice} onChange={(v) => set("sleeveChoice", v)} />
-                  <p className="mt-1 text-xs text-ink/45">
-                    {ev.sleeveChoice
-                      ? "Setiap peserta memilih jersey lengan pendek atau panjang. Harga sama."
-                      : "Matikan bila jersey event ini hanya satu model."}{" "}
-                    Ukuran 2XL ke atas: tambahan {formatRupiah(SHIRT_BIG_SURCHARGE)} per jersey.
+                  <p className="text-sm font-bold text-ink/80">Tipe jersey</p>
+                  <p className="mt-0.5 text-xs text-ink/45">
+                    Centang tipe yang tersedia di event ini. Dua tipe dicentang: setiap peserta memilih. Satu tipe: tidak ada pilihan, tipe itu dicatat otomatis.
+                    Tambahan harga dihitung per jersey di atas harga tiket/paket; isi 0 bila tanpa tambahan.
+                  </p>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    {SLEEVE_KEYS.map((k) => (
+                      <div key={k} className="rounded-lg border border-slate-200 p-3">
+                        <label className="flex items-center gap-2 text-sm font-semibold text-ink/80">
+                          <input type="checkbox" checked={sleeveOpts[k].active} onChange={(e) => setSleeve(k, { active: e.target.checked })} /> {SLEEVE_NAME[k]}
+                        </label>
+                        <div className={"mt-2 " + (sleeveOpts[k].active ? "" : "opacity-50")}>
+                          <Num label="Tambahan harga per jersey (Rp)" value={sleeveOpts[k].price} onChange={(v) => setSleeve(k, { price: Math.max(0, Math.round(v) || 0) })} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-ink/45">
+                    {sleeveKinds.length === 2
+                      ? "Peserta memilih " + sleevePriceText("pendek") + " atau " + sleevePriceText("panjang") + "."
+                      : sleeveKinds.length === 1
+                        ? "Semua jersey " + sleevePriceText(sleeveKinds[0]) + "; peserta tidak memilih."
+                        : "Tidak ada tipe yang dicentang: tipe lengan tidak ditanyakan dan tidak dicatat."}{" "}
+                    Ukuran 2XL ke atas: tambahan {formatRupiah(SHIRT_BIG_SURCHARGE)} per jersey, terpisah dari tipe lengan.
                   </p>
                 </div>
               )}
@@ -1730,7 +1770,7 @@
                                   {donationAmount > 0 && (
                                     <p><span className="font-semibold text-ink/60">Donasi:</span> {formatRupiah(donationAmount)}</p>
                                   )}
-                                  <p className="sm:col-span-2"><span className="font-semibold text-ink/60">Rincian Biaya:</span> Tiket {formatRupiah(r.unit_price * r.quantity)}{shirtSurcharge > 0 ? " + Ukuran jersey " + formatRupiah(shirtSurcharge) : ""}{shippingFee > 0 ? " + Ongkir " + formatRupiah(shippingFee) : ""}{donationAmount > 0 ? " + Donasi " + formatRupiah(donationAmount) : ""}{uniqueCode > 0 ? " + Kode unik " + formatRupiah(uniqueCode) : ""} = {formatRupiah(r.total_amount)}</p>
+                                  <p className="sm:col-span-2"><span className="font-semibold text-ink/60">Rincian Biaya:</span> Tiket {formatRupiah(r.unit_price * r.quantity)}{shirtSurcharge > 0 ? " + Tambahan jersey " + formatRupiah(shirtSurcharge) : ""}{shippingFee > 0 ? " + Ongkir " + formatRupiah(shippingFee) : ""}{donationAmount > 0 ? " + Donasi " + formatRupiah(donationAmount) : ""}{uniqueCode > 0 ? " + Kode unik " + formatRupiah(uniqueCode) : ""} = {formatRupiah(r.total_amount)}</p>
                                 </div>
                               </td>
                             </tr>
