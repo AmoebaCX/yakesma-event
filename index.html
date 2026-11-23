@@ -901,9 +901,35 @@
       }
 
       const SHIRT_SIZES = ["S", "M", "L", "XL", "2XL", "3XL", "4XL"];
-      // Tambahan per jersey ukuran 2XL ke atas: rata Rp30.000 (tidak berlipat untuk 3XL/4XL). Harus sama dengan server.
-      const SHIRT_BIG_SURCHARGE = 30000;
-      const SHIRT_SIZE_SURCHARGE = { S: 0, M: 0, L: 0, XL: 0, "2XL": SHIRT_BIG_SURCHARGE, "3XL": SHIRT_BIG_SURCHARGE, "4XL": SHIRT_BIG_SURCHARGE };
+      /** Tambahan harga per jersey menurut ukuran, diatur per event (sizeSurcharge). Event tanpa pengaturan ini
+       *  memakai tarif bawaan: rata Rp30.000 untuk 2XL ke atas. Harus sama dengan server (yakesma-api/src/lib/shirtSizes.ts). */
+      const DEFAULT_SIZE_SURCHARGE = { S: 0, M: 0, L: 0, XL: 0, "2XL": 30000, "3XL": 30000, "4XL": 30000 };
+      function sizeSurchargeOf(e) {
+        const raw = e && e.sizeSurcharge && typeof e.sizeSurcharge === "object" ? e.sizeSurcharge : null;
+        if (!raw) return Object.assign({}, DEFAULT_SIZE_SURCHARGE);
+        const out = {};
+        SHIRT_SIZES.forEach((sz) => { out[sz] = Math.min(1000000, Math.max(0, Math.round(Number(raw[sz]) || 0))); });
+        return out;
+      }
+      /** "Ukuran 2XL ke atas: tambahan Rp 30.000 per jersey." atau rincian per ukuran; "" bila tanpa tambahan. */
+      function sizeSurchargeText(t) {
+        const priced = SHIRT_SIZES.filter((sz) => t[sz] > 0);
+        if (!priced.length) return "";
+        const first = SHIRT_SIZES.indexOf(priced[0]);
+        const rata = priced.length === SHIRT_SIZES.length - first && priced.every((sz) => t[sz] === t[priced[0]]);
+        if (rata) {
+          const siapa = first === 0 ? "Semua ukuran" : "Ukuran " + priced[0] + (priced.length > 1 ? " ke atas" : "");
+          return siapa + ": tambahan " + formatRupiah(t[priced[0]]) + " per jersey.";
+        }
+        const groups = [];
+        SHIRT_SIZES.forEach((sz, i) => {
+          if (!(t[sz] > 0)) return;
+          const g = groups[groups.length - 1];
+          if (g && g.last === i - 1 && g.price === t[sz]) { g.to = sz; g.last = i; }
+          else groups.push({ from: sz, to: sz, last: i, price: t[sz] });
+        });
+        return "Tambahan ukuran per jersey: " + groups.map((g) => (g.from === g.to ? g.from : g.from + "\u2013" + g.to) + " " + formatRupiah(g.price)).join(", ") + ".";
+      }
       const SLEEVE_KEYS = ["pendek", "panjang"];
       const SLEEVE_NAME = { pendek: "Lengan pendek", panjang: "Lengan panjang" };
       /** Tipe lengan jersey yang ditawarkan event + tambahan harganya per jersey. Data lama hanya punya
@@ -916,12 +942,13 @@
         };
         return { pendek: one("pendek"), panjang: one("panjang") };
       }
-      /** { opts, kinds }: kinds = tipe yang aktif. Dua tipe → peserta memilih; satu → otomatis; kosong → tidak dicatat. */
+      /** { opts, kinds, sizePrice }: kinds = tipe yang aktif (dua → peserta memilih; satu → otomatis; kosong → tidak dicatat);
+       *  sizePrice = tambahan harga per ukuran. */
       function sleeveSetup(e, needsSizes) {
         const opts = sleeveOptionsOf(e);
-        return { opts: opts, kinds: needsSizes ? SLEEVE_KEYS.filter((k) => opts[k].active) : [] };
+        return { opts: opts, kinds: needsSizes ? SLEEVE_KEYS.filter((k) => opts[k].active) : [], sizePrice: sizeSurchargeOf(e) };
       }
-      const NO_SLEEVE = { opts: sleeveOptionsOf(null), kinds: [] };
+      const NO_SLEEVE = { opts: sleeveOptionsOf(null), kinds: [], sizePrice: sizeSurchargeOf(null) };
       const COURIER = "POS Indonesia";
       /** Pratinjau ongkir POS Reguler dari tabel tarif di server. Total yang ditagih tetap dihitung server. */
       async function apiShippingQuote(shipping) {
@@ -1668,7 +1695,7 @@
                     onChange={(e) => setSize(i, e.target.value)}
                     className={selCls}>
                     <option value="">Pilih ukuran</option>
-                    {SHIRT_SIZES.map((sz) => <option key={sz} value={sz}>{sz}{SHIRT_SIZE_SURCHARGE[sz] ? " (+" + formatRupiah(SHIRT_SIZE_SURCHARGE[sz]) + ")" : ""}</option>)}
+                    {SHIRT_SIZES.map((sz) => <option key={sz} value={sz}>{sz}{sleeve.sizePrice[sz] ? " (+" + formatRupiah(sleeve.sizePrice[sz]) + ")" : ""}</option>)}
                   </select>
                   {sleeveChoice && (
                     <select value={sleeves[i] || ""} onChange={(e) => setSleeve(i, e.target.value)} className={selCls} aria-label={"Model lengan peserta " + (i + 1)}>
@@ -1682,7 +1709,7 @@
             </div>
             <p className="mt-1.5 text-xs text-ink/50">
               {fixedSleeve ? "Jersey event ini " + SLEEVE_NAME[fixedSleeve].toLowerCase() + (sleeve.opts[fixedSleeve].price ? " (tambahan " + formatRupiah(sleeve.opts[fixedSleeve].price) + " per jersey)" : "") + ". " : ""}
-              Ukuran 2XL ke atas: tambahan {formatRupiah(SHIRT_BIG_SURCHARGE)} per jersey.
+              {sizeSurchargeText(sleeve.sizePrice)}
               {sleeveChoice ? (pricedSleeves.length
                 ? " " + pricedSleeves.map((k) => SLEEVE_NAME[k] + ": tambahan " + formatRupiah(sleeve.opts[k].price) + " per jersey.").join(" ")
                 : " Lengan pendek dan panjang harganya sama.") : ""}
@@ -2057,7 +2084,7 @@
         const donationMinOn = donationEnabled && (event.donationMinEnabled === undefined ? donationRequired : !!event.donationMinEnabled);
         const donationMin = donationMinOn ? Math.max(1, Number(event.donationMin) || 0) : 0;
         const shirtSurchargeTotal = needsSizes
-          ? shipping.shirtSizes.reduce((sum, sz) => sum + (SHIRT_SIZE_SURCHARGE[sz] || 0), 0)
+          ? shipping.shirtSizes.reduce((sum, sz) => sum + (sleeve.sizePrice[sz] || 0), 0)
           : 0;
         // Tambahan tipe lengan: dua tipe → sesuai pilihan tiap peserta; satu tipe → berlaku untuk semua jersey.
         const sleeveSurchargeTotal = sleeveChoice

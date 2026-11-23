@@ -177,6 +177,37 @@
         return { pendek: one("pendek"), panjang: one("panjang") };
       }
 
+      const SHIRT_SIZES = ["S", "M", "L", "XL", "2XL", "3XL", "4XL"];
+      /** Tambahan harga per jersey menurut ukuran, diatur per event (sizeSurcharge). Event tanpa pengaturan ini
+       *  memakai tarif bawaan: rata Rp30.000 untuk 2XL ke atas. Harus sama dengan server (yakesma-api/src/lib/shirtSizes.ts) dan yakesma-site/index.html. */
+      const DEFAULT_SIZE_SURCHARGE = { S: 0, M: 0, L: 0, XL: 0, "2XL": 30000, "3XL": 30000, "4XL": 30000 };
+      function sizeSurchargeOf(e) {
+        const raw = e && e.sizeSurcharge && typeof e.sizeSurcharge === "object" ? e.sizeSurcharge : null;
+        if (!raw) return Object.assign({}, DEFAULT_SIZE_SURCHARGE);
+        const out = {};
+        SHIRT_SIZES.forEach((sz) => { out[sz] = Math.min(1000000, Math.max(0, Math.round(Number(raw[sz]) || 0))); });
+        return out;
+      }
+      /** "Ukuran 2XL ke atas: tambahan Rp 30.000 per jersey." atau rincian per ukuran; "" bila tanpa tambahan. */
+      function sizeSurchargeText(t) {
+        const priced = SHIRT_SIZES.filter((sz) => t[sz] > 0);
+        if (!priced.length) return "";
+        const first = SHIRT_SIZES.indexOf(priced[0]);
+        const rata = priced.length === SHIRT_SIZES.length - first && priced.every((sz) => t[sz] === t[priced[0]]);
+        if (rata) {
+          const siapa = first === 0 ? "Semua ukuran" : "Ukuran " + priced[0] + (priced.length > 1 ? " ke atas" : "");
+          return siapa + ": tambahan " + formatRupiah(t[priced[0]]) + " per jersey.";
+        }
+        const groups = [];
+        SHIRT_SIZES.forEach((sz, i) => {
+          if (!(t[sz] > 0)) return;
+          const g = groups[groups.length - 1];
+          if (g && g.last === i - 1 && g.price === t[sz]) { g.to = sz; g.last = i; }
+          else groups.push({ from: sz, to: sz, last: i, price: t[sz] });
+        });
+        return "Tambahan ukuran per jersey: " + groups.map((g) => (g.from === g.to ? g.from : g.from + "\u2013" + g.to) + " " + formatRupiah(g.price)).join(", ") + ".";
+      }
+
       function Toggle({ label, checked, onChange }) {
         return (
           <button type="button" onClick={() => onChange(!checked)} className="flex items-center gap-3">
@@ -545,6 +576,8 @@
           const next = { ...cur, [k]: { ...cur[k], ...patch } };
           return { ...p, sleeveOptions: next, sleeveChoice: next.pendek.active && next.panjang.active };
         });
+        const setSizePrice = (sz, v) => setEv((p) => ({ ...p, sizeSurcharge: { ...sizeSurchargeOf(p), [sz]: Math.min(1000000, Math.max(0, Math.round(v) || 0)) } }));
+        const sizePrice = sizeSurchargeOf(ev);
         const sleeveOpts = sleeveOptionsOf(ev);
         const sleeveKinds = SLEEVE_KEYS.filter((k) => sleeveOpts[k].active);
         const sleevePriceText = (k) => SLEEVE_NAME[k].toLowerCase() + (sleeveOpts[k].price ? " (+" + formatRupiah(sleeveOpts[k].price) + ")" : " (tanpa tambahan)");
@@ -695,8 +728,24 @@
                       ? "Peserta memilih " + sleevePriceText("pendek") + " atau " + sleevePriceText("panjang") + "."
                       : sleeveKinds.length === 1
                         ? "Semua jersey " + sleevePriceText(sleeveKinds[0]) + "; peserta tidak memilih."
-                        : "Tidak ada tipe yang dicentang: tipe lengan tidak ditanyakan dan tidak dicatat."}{" "}
-                    Ukuran 2XL ke atas: tambahan {formatRupiah(SHIRT_BIG_SURCHARGE)} per jersey, terpisah dari tipe lengan.
+                        : "Tidak ada tipe yang dicentang: tipe lengan tidak ditanyakan dan tidak dicatat."}
+                  </p>
+                  <p className="mt-5 text-sm font-bold text-ink/80">Tambahan harga ukuran</p>
+                  <p className="mt-0.5 text-xs text-ink/45">
+                    Tambahan per jersey untuk tiap ukuran (Rp), di atas harga tiket/paket dan terpisah dari tipe lengan. Isi 0 bila tanpa tambahan.
+                  </p>
+                  <div className="mt-3 grid grid-cols-4 gap-2 sm:grid-cols-7">
+                    {SHIRT_SIZES.map((sz) => (
+                      <label key={sz} className="block">
+                        <span className="mb-1 block text-xs font-semibold text-ink/60">{sz}</span>
+                        <input type="number" min="0" step="1000" aria-label={"Tambahan harga ukuran " + sz}
+                          className={inputCls.replace("px-3", "px-2")}
+                          value={sizePrice[sz]} onChange={(e) => setSizePrice(sz, e.target.value === "" ? 0 : Number(e.target.value))} />
+                      </label>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-ink/45">
+                    {sizeSurchargeText(sizePrice) || "Semua ukuran tanpa tambahan harga."} Perubahan hanya berlaku untuk pendaftaran berikutnya.
                   </p>
                 </div>
               )}
@@ -1133,9 +1182,8 @@
 
       // Sinkron dengan yakesma-api/src/lib/validate.ts dan yakesma-site/index.html —
       // dipakai untuk menampilkan rincian biaya di panel Detail pendaftaran.
-      // Tarif sejak 11 Nov 2026: rata Rp30.000 per jersey 2XL ke atas. Pendaftaran menyimpan nominalnya sendiri
+      // Tarif ukuran kini diatur per event (sizeSurcharge). Pendaftaran menyimpan nominalnya sendiri
       // (shirt_surcharge); tabel lama hanya untuk pendaftaran sebelum kolom itu ada.
-      const SHIRT_BIG_SURCHARGE = 30000;
       const SHIRT_SIZE_SURCHARGE_LAMA = { S: 0, M: 0, L: 0, XL: 0, "2XL": 25000, "3XL": 50000, "4XL": 75000 };
       const SLEEVE_LABEL = { pendek: "lengan pendek", panjang: "lengan panjang" };
       /** "L (lengan panjang), 2XL (lengan pendek)" — ukuran + model lengan bila tercatat. */
