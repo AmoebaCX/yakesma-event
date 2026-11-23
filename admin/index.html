@@ -342,6 +342,12 @@
           img.src = src;
         });
       }
+      /** Lebar maksimum teks sertifikat supaya tidak keluar dari tepi: dihitung dari posisi x dan perataannya (margin 4%). */
+      function certMaxWidth(f, W) {
+        const m = W * 0.04, px = (f.x / 100) * W;
+        const w = f.align === "left" ? W - m - px : f.align === "right" ? px - m : 2 * Math.min(px, W - px) - 2 * m;
+        return Math.max(W * 0.1, w);
+      }
       async function renderTemplateCertificate(templateUrl, layout, c) {
         const img = await loadCertImage(templateUrl);
         if (!img) return null;
@@ -359,7 +365,8 @@
           let size = Math.round((f.size / 100) * H);
           const font = (sz) => (f.bold ? "800 " : "500 ") + sz + "px 'Plus Jakarta Sans', system-ui, sans-serif";
           ctx.font = font(size);
-          while (ctx.measureText(text).width > W * 0.92 && size > 8) { size -= 2; ctx.font = font(size); }
+          const maxW = certMaxWidth(f, W);
+          while (ctx.measureText(text).width > maxW && size > 8) { size -= 2; ctx.font = font(size); }
           ctx.fillStyle = f.color;
           ctx.textAlign = f.align;
           ctx.fillText(text, (f.x / 100) * W, (f.y / 100) * H);

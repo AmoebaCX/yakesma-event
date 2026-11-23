@@ -3391,6 +3391,12 @@
         if (key === "certificateNo") return c.certificateNo;
         return "";
       }
+      /** Lebar maksimum teks sertifikat supaya tidak keluar dari tepi: dihitung dari posisi x dan perataannya (margin 4%). */
+      function certMaxWidth(f, W) {
+        const m = W * 0.04, px = (f.x / 100) * W;
+        const w = f.align === "left" ? W - m - px : f.align === "right" ? px - m : 2 * Math.min(px, W - px) - 2 * m;
+        return Math.max(W * 0.1, w);
+      }
       /** Sertifikat di atas gambar desain resmi dari admin; null kalau template gagal dimuat (pakai desain bawaan). */
       async function renderTemplateCertificate(templateUrl, layout, c) {
         const img = await loadImage(templateUrl);
@@ -3407,7 +3413,7 @@
           if (!f || !f.show) return;
           const text = (f.label || "") + certFieldText(key, c);
           if (!text) return;
-          fitFont(ctx, text, f.bold ? "800" : "500", Math.round((f.size / 100) * H), 8, W * 0.92, "'Plus Jakarta Sans', system-ui, sans-serif");
+          fitFont(ctx, text, f.bold ? "800" : "500", Math.round((f.size / 100) * H), 8, certMaxWidth(f, W), "'Plus Jakarta Sans', system-ui, sans-serif");
           ctx.fillStyle = f.color;
           ctx.textAlign = f.align;
           ctx.fillText(text, (f.x / 100) * W, (f.y / 100) * H);
