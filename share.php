@@ -54,7 +54,9 @@ $origin = 'https://' . $host;
 
 $slug = strtolower((string) ($_GET['slug'] ?? ''));
 if (!preg_match('/^[a-z0-9-]{1,60}$/', $slug)) $slug = '';
-$ref = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) ($_GET['ref'] ?? '')));
+// Hanya deretan huruf/angka pertama: teks yang menempel setelah link ("?ref=ADARA Yuk ikut …")
+// tidak boleh dilebur ke dalam kodenya.
+$ref = preg_match('/^[A-Za-z0-9]+/', trim((string) ($_GET['ref'] ?? '')), $refMatch) ? strtoupper($refMatch[0]) : '';
 $ref = strlen($ref) >= 3 ? substr($ref, 0, 20) : '';
 $refQuery = $ref ? '?ref=' . $ref : '';
 

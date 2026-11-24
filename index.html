@@ -693,17 +693,31 @@
         const c = String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 20);
         return c.length >= 3 ? c : "";
       }
+      /** Kode dari LINK: hanya deretan huruf/angka pertama. Teks yang ikut menempel setelah link
+          ("…?ref=ADARA Yuk ikut Run For Palestine!") tidak boleh dilebur ke dalam kodenya. */
+      function refCodeFromLink(raw) {
+        let s = String(raw || "");
+        try { s = decodeURIComponent(s); } catch (e) {}
+        const m = s.replace(/\+/g, " ").trim().match(/^[A-Za-z0-9]+/);
+        return m ? normalizeRefCode(m[0]) : "";
+      }
+      /** Kode yang terlanjur tersimpan rusak oleh bug di atas: KODE + "YUKIKUT…" terpotong di 20 huruf
+          (teks tombol Bagikan di halaman affiliate). Ambil kembali kode aslinya. */
+      function repairStoredRef(code) {
+        const i = code.indexOf("YUKIKUT");
+        return code.length === 20 && i >= 3 ? code.slice(0, i) : code;
+      }
       function captureAffiliateRef() {
         try {
           const m = location.search.match(/[?&]ref=([^&#]+)/) || location.hash.match(/[?&]ref=([^&#]+)/);
-          const code = m ? normalizeRefCode(decodeURIComponent(m[1])) : "";
+          const code = m ? refCodeFromLink(m[1]) : "";
           if (code) store.setItem(REF_KEY, JSON.stringify({ code: code, at: Date.now() }));
         } catch (e) {}
       }
       function readAffiliateRef() {
         try {
           const v = JSON.parse(store.getItem(REF_KEY) || "null");
-          return v && v.code && Date.now() - v.at < REF_TTL_MS ? normalizeRefCode(v.code) : "";
+          return v && v.code && Date.now() - v.at < REF_TTL_MS ? repairStoredRef(normalizeRefCode(v.code)) : "";
         } catch (e) { return ""; }
       }
       async function apiCheckAffiliate(code, eventSlug) {
@@ -2616,7 +2630,9 @@
         async function handleShare() {
           const url = eventShareUrl(event);
           if (navigator.share) {
-            try { await navigator.share({ title: event.title, text: event.excerpt, url }); } catch (e) {}
+            // Link di akhir teks, di baris sendiri (lihat catatan di halaman affiliate): kalau dikirim lewat
+            // "url" terpisah, sebagian aplikasi menempelkan teks setelah link sehingga link-nya rusak.
+            try { await navigator.share({ title: event.title, text: (event.excerpt ? event.excerpt + "\n" : "") + url }); } catch (e) {}
             return;
           }
           try {
@@ -4294,12 +4310,10 @@
         // Berhenti bila link sudah tidak valid, supaya tidak terus memanggil server.
         useLiveRefresh(load, !!data && !error);
 
-        async function share(link) {
-          const text = "Yuk ikut " + link.title + "! Daftar lewat link ini:";
-          if (navigator.share) {
-            try { await navigator.share({ title: link.title, text: text, url: link.url }); } catch (e) {}
-            return;
-          }
+        // "Salin link" selalu menyalin link SAJA. Dulu satu tombol Bagikan membuka menu bagikan sistem
+        // juga di komputer; "Copy" di menu itu menyalin link + teks ajakan dalam satu baris, dan saat
+        // ditempel ke browser teksnya ikut terbaca sebagai kode affiliate.
+        async function copyLink(link) {
           try {
             await navigator.clipboard.writeText(link.url);
             setCopied(link.eventSlug);
@@ -4308,6 +4322,12 @@
             try { window.prompt("Salin link ini:", link.url); } catch (e2) {}
           }
         }
+        // Link ditaruh di akhir teks, di baris sendiri, supaya tidak ada teks yang menempel setelah link.
+        async function share(link) {
+          const text = "Yuk ikut " + link.title + "! Daftar lewat link ini:";
+          try { await navigator.share({ title: link.title, text: text + "\n" + link.url }); } catch (e) {}
+        }
+        const canShare = typeof navigator !== "undefined" && !!navigator.share;
 
         const st = data && data.stats;
         const net = data && data.network;
@@ -4362,11 +4382,19 @@
                     {data.links.map((l) => (
                       <div key={l.eventSlug} className="flex items-center justify-between gap-3 border-t border-brand-50 pt-2">
                         <p className="min-w-0 truncate text-sm font-semibold text-ink/80">{l.title}</p>
-                        <button type="button" onClick={() => share(l)}
-                          className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-brand-100 px-3 py-1.5 text-xs font-semibold text-brand-dark hover:border-brand hover:bg-brand-50">
-                          {copied === l.eventSlug ? <IconCheck className="size-4 text-brand" strokeWidth={2.6} /> : <IconShare className="size-4" />}
-                          {copied === l.eventSlug ? "Tersalin!" : "Bagikan"}
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button type="button" onClick={() => copyLink(l)}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-brand-100 px-3 py-1.5 text-xs font-semibold text-brand-dark hover:border-brand hover:bg-brand-50">
+                            {copied === l.eventSlug ? <IconCheck className="size-4 text-brand" strokeWidth={2.6} /> : <IconCopy className="size-4" />}
+                            {copied === l.eventSlug ? "Tersalin!" : "Salin link"}
+                          </button>
+                          {canShare && (
+                            <button type="button" onClick={() => share(l)}
+                              className="inline-flex items-center gap-1.5 rounded-full border border-brand-100 px-3 py-1.5 text-xs font-semibold text-brand-dark hover:border-brand hover:bg-brand-50">
+                              <IconShare className="size-4" />Bagikan
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
