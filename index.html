@@ -627,9 +627,10 @@
       /** Cek status pendaftaran terkini di server (dipakai untuk menyegarkan cache lokal). */
       async function apiLookupStatus(ticketCode, email) {
         try {
-          const url = API_BASE + "/api/registrations/lookup?ticketCode=" +
-            encodeURIComponent(ticketCode) + "&email=" + encodeURIComponent(email);
-          const res = await fetch(url);
+          // POST (bukan query string) supaya email tidak tercatat di log akses server.
+          const res = await fetch(API_BASE + "/api/registrations/lookup", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticketCode, email }),
+          });
           if (!res.ok) return { ok: false, status: res.status };
           const body = await res.json();
           return { ok: true, data: body };
@@ -657,9 +658,9 @@
       /** Cek status lewat token tautan bayar (dari email/WA) — tanpa perlu email peserta. */
       async function apiLookupByToken(ticketCode, token) {
         try {
-          const url = API_BASE + "/api/registrations/lookup?ticketCode=" +
-            encodeURIComponent(ticketCode) + "&t=" + encodeURIComponent(token);
-          const res = await fetch(url);
+          const res = await fetch(API_BASE + "/api/registrations/lookup", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticketCode, token }),
+          });
           const body = await res.json().catch(() => ({}));
           if (!res.ok) return { ok: false, status: res.status, error: body.error || "Pendaftaran tidak ditemukan." };
           return { ok: true, data: body };
@@ -729,7 +730,9 @@
       }
       async function apiAffiliateStats(code, token) {
         try {
-          const res = await fetch(API_BASE + "/api/affiliates/stats?code=" + encodeURIComponent(code) + "&t=" + encodeURIComponent(token || ""));
+          // Token lewat header, bukan query string, supaya tidak tercatat di log akses server.
+          const res = await fetch(API_BASE + "/api/affiliates/stats?code=" + encodeURIComponent(code),
+            { headers: { Authorization: "Bearer " + (token || "") } });
           const body = await res.json().catch(() => ({}));
           if (!res.ok) return { ok: false, error: body.error || "Gagal memuat data." };
           return { ok: true, data: body };
@@ -1750,11 +1753,14 @@
         const [districts, setDistricts] = useState([]);
         const [villages, setVillages] = useState([]);
         const [loadingLevel, setLoadingLevel] = useState("province");
+        // Data wilayah datang dari layanan pihak ketiga (emsifa). Kalau gagal/kosong, peserta mengetik
+        // nama wilayahnya sendiri supaya pendaftaran tidak macet (ongkir tetap dihitung dari kode pos).
+        const [manual, setManual] = useState(false); // false | "gagal" (layanan mati) | "pilih" (peserta memilih)
         const postalReq = React.useRef(0);
         const POSTAL_RESET = { postalCode: "", postalCheck: null, postalOverride: false };
 
         useEffect(() => {
-          fetchProvinces().then((list) => { setProvinces(list); setLoadingLevel(null); });
+          fetchProvinces().then((list) => { setProvinces(list); setLoadingLevel(null); if (!list.length) setManual("gagal"); });
         }, []);
 
         function onProvinceChange(id) {
@@ -1767,7 +1773,7 @@
           setRegencies([]); setDistricts([]); setVillages([]);
           if (!id) return;
           setLoadingLevel("regency");
-          fetchRegencies(id).then((list) => { setRegencies(list); setLoadingLevel(null); });
+          fetchRegencies(id).then((list) => { setRegencies(list); setLoadingLevel(null); if (!list.length) setManual("gagal"); });
         }
         function onCityChange(id) {
           const found = regencies.find((r) => r.id === id);
@@ -1779,7 +1785,7 @@
           setDistricts([]); setVillages([]);
           if (!id) return;
           setLoadingLevel("district");
-          fetchDistricts(id).then((list) => { setDistricts(list); setLoadingLevel(null); });
+          fetchDistricts(id).then((list) => { setDistricts(list); setLoadingLevel(null); if (!list.length) setManual("gagal"); });
         }
         function onDistrictChange(id) {
           const found = districts.find((d) => d.id === id);
@@ -1790,7 +1796,7 @@
           setVillages([]);
           if (!id) return;
           setLoadingLevel("village");
-          fetchVillages(id).then((list) => { setVillages(list); setLoadingLevel(null); });
+          fetchVillages(id).then((list) => { setVillages(list); setLoadingLevel(null); if (!list.length) setManual("gagal"); });
         }
         function onVillageChange(id) {
           const found = villages.find((v) => v.id === id);
@@ -1812,6 +1818,10 @@
               setShipping((s) => Object.assign({}, s, { postalCheck: { status: "error" } }));
             });
         }
+        function setManualField(key, value) {
+          postalReq.current++;
+          setShipping((s) => Object.assign({}, s, { [key]: value, [key + "Id"]: "", postalCheck: null, postalOverride: true }));
+        }
         function setPostal(code, override) {
           setShipping((s) => Object.assign({}, s, { postalCode: code, postalOverride: !!override }));
         }
@@ -1828,6 +1838,26 @@
                 onChange={(e) => setShipping((s) => Object.assign({}, s, { address: e.target.value }))}
                 placeholder="Nama jalan, nomor rumah, RT/RW, patokan…" className={selCls} />
             </div>
+            {manual ? (
+            <div className="grid grid-cols-1 gap-3">
+              {manual === "gagal" ? (
+                <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">Daftar wilayah sedang tidak bisa dimuat. Silakan ketik nama wilayah sesuai alamat Anda.</p>
+              ) : (
+                <p className="text-xs text-ink/55">
+                  Ketik nama wilayah sesuai alamat Anda.{" "}
+                  <button type="button" onClick={() => { setManual(false); onProvinceChange(""); }} className="font-semibold text-brand underline">Kembali ke daftar wilayah</button>
+                </p>
+              )}
+              {[["province", "Provinsi", "Contoh: Jawa Barat"], ["city", "Kota/Kabupaten", "Contoh: Kota Bekasi"],
+                ["district", "Kecamatan", "Contoh: Bekasi Selatan"], ["subdistrict", "Kelurahan/Desa", "Contoh: Kayuringin Jaya"]].map(([key, label, ph]) => (
+                <div key={key}>
+                  <label className="mb-1.5 block text-sm font-semibold text-brand-dark">{label}</label>
+                  <input value={shipping[key]} maxLength={100} placeholder={ph}
+                    onChange={(e) => setManualField(key, e.target.value)} className={selCls} />
+                </div>
+              ))}
+            </div>
+            ) : (
             <div className="grid grid-cols-1 gap-3">
               <div>
                 <label className="mb-1.5 block text-sm font-semibold text-brand-dark">Provinsi</label>
@@ -1862,12 +1892,18 @@
                 </select>
               </div>
             </div>
+            )}
+            {!manual && loadingLevel === null && (
+              <button type="button" onClick={() => setManual("pilih")} className="text-xs font-semibold text-brand underline">
+                Wilayah saya tidak ada di daftar? Isi manual
+              </button>
+            )}
             <div className="grid grid-cols-1 gap-3">
               <div>
                 <label className="mb-1.5 block text-sm font-semibold text-brand-dark">Kode Pos</label>
                 <input inputMode="numeric" maxLength={5} value={shipping.postalCode}
                   onChange={(e) => setPostal(e.target.value.replace(/\D/g, "").slice(0, 5), shipping.postalOverride)}
-                  placeholder={shipping.postalCheck && shipping.postalCheck.status === "loading" ? "Mencari kode pos…" : "Pilih kelurahan dulu"}
+                  placeholder={shipping.postalCheck && shipping.postalCheck.status === "loading" ? "Mencari kode pos…" : manual ? "5 digit kode pos" : "Pilih kelurahan dulu"}
                   className={selCls} />
                 <PostalCodeStatus shipping={shipping} setPostal={setPostal} />
               </div>
@@ -2614,7 +2650,7 @@
        * /share/:slug di-render server (Next.js) dengan og:title/og:image
        * sesuai event, lalu otomatis mengalihkan manusia ke halaman aslinya.
        * (2026-11-12: versi domain sendiri lewat share.php dibatalkan — file .php tidak bisa
-       * dipasang di cPanel. share.php tetap disimpan di repo bila suatu saat bisa dipakai.)
+       * dipasang di cPanel. share.php dan aturan rewrite-nya dihapus dari repo 2026-11-26.)
        */
       function eventShareUrl(event) {
         // Penanda tanggal (bukan angka acak) — link tetap stabil sepanjang hari yang
