@@ -2186,6 +2186,11 @@
         const [busyId, setBusyId] = useState(null);
         const [copiedId, setCopiedId] = useState(null);
         const [network, setNetwork] = useState(""); // "" = semua; kode = affiliate itu + seluruh mitranya
+        const [q, setQ] = useState("");
+        const [fEvent, setFEvent] = useState("");   // "" = semua; "*" = hanya kode lintas event; slug = kode event itu + kode lintas event (karena berlaku juga di sana)
+        const [fStatus, setFStatus] = useState(""); // "" | "active" | "inactive"
+        const [fResult, setFResult] = useState(""); // "" | "has" | "paid" | "pending" | "none"
+        const [sort, setSort] = useState("");       // "" = terbaru (urutan dari server) | "participants" | "paid" | "name"
         const [importing, setImporting] = useState(null); // { fileName, rows, check } — pratinjau impor CSV
         const [importBusy, setImportBusy] = useState(false);
         const [importError, setImportError] = useState("");
@@ -2249,7 +2254,7 @@
 
         function ekspor() {
           const head = ["Kode", "Nama", "Induk", "WhatsApp", "Email", "Berlaku untuk", "Imbalan", "Nominal per peserta", "Pesanan aktif", "Peserta", "Peserta lunas", "Menunggu bayar", "Komisi", "Aktif"];
-          const rows = items.map((a) => [a.code, a.name, a.parent_code || "", a.phone || "", a.email || "", a.event_slug ? eventTitle(a.event_slug) : "Semua event",
+          const rows = shown.map((a) => [a.code, a.name, a.parent_code || "", a.phone || "", a.email || "", a.event_slug ? eventTitle(a.event_slug) : "Semua event",
             a.commission_type === "fixed" ? "Komisi tetap" : "Pelacakan", a.commission_amount, a.stats.registrations, a.stats.participants,
             a.stats.paidParticipants, a.stats.pendingParticipants, a.stats.commission, a.active ? "Ya" : "Tidak"]);
           const csv = "\uFEFF" + [head].concat(rows).map((r) => r.map(csvCell).join(",")).join("\n") + "\n";
@@ -2260,7 +2265,35 @@
         const childCount = (code) => items.filter((x) => x.parent_code === code).length;
         const parents = items.filter((a) => childCount(a.code) > 0);
         const inNetwork = network ? affiliateDescendants(items, network) : null;
-        const shown = network ? items.filter((a) => a.code === network || inNetwork.has(a.code)) : items;
+        // Pencarian: tiap kata harus cocok di nama/kode/email/catatan/induk/event, atau (bila berupa angka) di nomor WhatsApp.
+        const fold = (v) => String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const phoneKey = (v) => String(v || "").replace(/\D/g, "").replace(/^(62|0)/, "");
+        const words = fold(q).split(/\s+/).filter(Boolean);
+        const matchesSearch = (a) => {
+          if (!words.length) return true;
+          const hay = fold([a.name, a.code, a.email, a.notes, a.parent_code, a.parent_code ? nameOf(a.parent_code) : "", a.event_slug ? eventTitle(a.event_slug) : "semua event"].join(" "));
+          const phone = phoneKey(a.phone);
+          return words.every((w) => {
+            if (hay.includes(w)) return true;
+            const d = /^[\d+\-]+$/.test(w) ? phoneKey(w) : "";
+            return d.length >= 3 && phone.includes(d);
+          });
+        };
+        const matchesFilter = (a) =>
+          (!network || a.code === network || inNetwork.has(a.code)) &&
+          (!fEvent || !a.event_slug || (fEvent !== "*" && a.event_slug === fEvent)) &&
+          (!fStatus || (fStatus === "active" ? a.active : !a.active)) &&
+          (!fResult || (fResult === "has" ? a.stats.participants > 0 : fResult === "paid" ? a.stats.paidParticipants > 0 :
+            fResult === "pending" ? a.stats.pendingParticipants > 0 : a.stats.participants === 0));
+        const filtered = items.filter((a) => matchesFilter(a) && matchesSearch(a));
+        const shown = !sort ? filtered : filtered.slice().sort((a, b) =>
+          sort === "name" ? a.name.localeCompare(b.name, "id") :
+          sort === "paid" ? b.stats.paidParticipants - a.stats.paidParticipants || b.stats.participants - a.stats.participants :
+          b.stats.participants - a.stats.participants || b.stats.paidParticipants - a.stats.paidParticipants);
+        const filtering = !!(words.length || network || fEvent || fStatus || fResult);
+        const resetFilters = () => { setQ(""); setNetwork(""); setFEvent(""); setFStatus(""); setFResult(""); };
+        const eventOptions = events.filter((ev) => items.some((a) => a.event_slug === ev.slug));
+        const hasGlobal = items.some((a) => !a.event_slug);
         const totalCommission = items.reduce((sum, a) => sum + a.stats.commission, 0);
         const totalParticipants = items.reduce((sum, a) => sum + a.stats.participants, 0);
 
@@ -2272,7 +2305,7 @@
                 <p className="text-xs text-ink/50">{totalParticipants} peserta lewat affiliate · total komisi {formatRupiah(totalCommission)}</p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {items.length > 0 && <button onClick={ekspor} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-ink/70 hover:bg-slate-50">Ekspor CSV</button>}
+                {items.length > 0 && <button onClick={ekspor} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-ink/70 hover:bg-slate-50">{filtering ? "Ekspor CSV (" + shown.length + ")" : "Ekspor CSV"}</button>}
                 <button onClick={() => downloadAffiliateTemplate(events)} title="Unduh template CSV untuk membuat banyak affiliate sekaligus"
                   className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-ink/70 hover:bg-slate-50">Template CSV</button>
                 <button onClick={() => fileRef.current && fileRef.current.click()} disabled={importBusy}
@@ -2304,13 +2337,49 @@
                 }} />
             )}
 
-            {parents.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className="font-semibold text-ink/55">Tampilkan</span>
-                <select className={inputCls + " max-w-xs py-1.5 text-xs"} value={network} onChange={(e) => setNetwork(e.target.value)}>
-                  <option value="">Semua affiliate</option>
-                  {parents.map((a) => <option key={a.code} value={a.code}>Jaringan {a.name} ({a.code})</option>)}
-                </select>
+            {items.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  <input type="search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Escape" && setQ("")}
+                    placeholder="Cari nama, kode, WhatsApp, atau email…" aria-label="Cari affiliate" className={inputCls + " max-w-xs"} />
+                  {(eventOptions.length + (hasGlobal ? 1 : 0)) > 1 && (
+                    <select value={fEvent} onChange={(e) => setFEvent(e.target.value)} aria-label="Saring menurut event" className={inputCls + " max-w-[220px]"}>
+                      <option value="">Semua event</option>
+                      {eventOptions.map((ev) => <option key={ev.slug} value={ev.slug}>{ev.title}</option>)}
+                      {hasGlobal && <option value="*">Kode lintas event</option>}
+                    </select>
+                  )}
+                  <select value={fResult} onChange={(e) => setFResult(e.target.value)} aria-label="Saring menurut jumlah peserta" className={inputCls + " max-w-[210px]"}>
+                    <option value="">Semua hasil</option>
+                    <option value="has">Sudah ada peserta</option>
+                    <option value="paid">Ada peserta lunas</option>
+                    <option value="pending">Ada yang menunggu bayar</option>
+                    <option value="none">Belum ada peserta</option>
+                  </select>
+                  <select value={fStatus} onChange={(e) => setFStatus(e.target.value)} aria-label="Saring menurut status" className={inputCls + " max-w-[150px]"}>
+                    <option value="">Semua status</option>
+                    <option value="active">Aktif</option>
+                    <option value="inactive">Nonaktif</option>
+                  </select>
+                  {parents.length > 0 && (
+                    <select value={network} onChange={(e) => setNetwork(e.target.value)} aria-label="Saring menurut jaringan" className={inputCls + " max-w-[240px]"}>
+                      <option value="">Semua jaringan</option>
+                      {parents.map((a) => <option key={a.code} value={a.code}>Jaringan {a.name} ({a.code})</option>)}
+                    </select>
+                  )}
+                  <select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Urutan" className={inputCls + " max-w-[200px]"}>
+                    <option value="">Urut: terbaru</option>
+                    <option value="participants">Urut: peserta terbanyak</option>
+                    <option value="paid">Urut: lunas terbanyak</option>
+                    <option value="name">Urut: nama A–Z</option>
+                  </select>
+                </div>
+                {filtering && (
+                  <p className="text-xs text-ink/55">
+                    Menampilkan <span className="font-bold text-ink/80">{shown.length}</span> dari {items.length} affiliate
+                    <button onClick={resetFilters} className="ml-2 font-semibold text-brand-700 hover:underline">Hapus filter</button>
+                  </p>
+                )}
               </div>
             )}
 
@@ -2319,6 +2388,11 @@
               <p className="py-8 text-center text-sm text-ink/40">Memuat…</p>
             ) : items.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-ink/50">Belum ada affiliate. Buat kode untuk komunitas atau ambassador yang membawa peserta.</p>
+            ) : shown.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-ink/50">
+                Tidak ada affiliate yang cocok dengan pencarian atau filter ini.{" "}
+                <button onClick={resetFilters} className="font-semibold text-brand-700 hover:underline">Hapus filter</button>
+              </p>
             ) : (
               <div className="space-y-3">
                 {shown.map((a) => (
