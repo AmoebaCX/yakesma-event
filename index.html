@@ -848,6 +848,85 @@
         }
       }
 
+      /** Tiket milik akun yang sedang masuk. verified=false: email akun belum diverifikasi (atau sesi ini dibuat sebelumnya). */
+      async function accountTickets() {
+        try {
+          const res = await accountFetch("/api/account/registrations");
+          const body = await res.json().catch(() => ({}));
+          if (res.status === 401) return { ok: false, out: true };
+          if (!res.ok) return { ok: false };
+          return { ok: true, verified: !!body.verified, email: body.email || "", registrations: Array.isArray(body.registrations) ? body.registrations : [] };
+        } catch (e) {
+          return { ok: false };
+        }
+      }
+      /** Minta kode verifikasi 6 angka dikirim ke email akun. */
+      async function accountVerifyRequest() {
+        try {
+          const res = await accountFetch("/api/account/verify-request", { method: "POST" });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) return { ok: false, error: body.error || "Gagal mengirim kode. Coba lagi." };
+          return { ok: true, verified: !!body.verified, expiresAt: body.expiresAt };
+        } catch (e) {
+          return { ok: false, error: "Tidak bisa terhubung ke server. Periksa koneksi internet Anda." };
+        }
+      }
+      async function accountVerify(code, expiresAt) {
+        try {
+          const res = await accountFetch("/api/account/verify", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code, expiresAt: expiresAt }),
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok || !body.token) return { ok: false, error: body.error || "Gagal memeriksa kode. Coba lagi." };
+          return { ok: true, token: body.token };
+        } catch (e) {
+          return { ok: false, error: "Tidak bisa terhubung ke server. Periksa koneksi internet Anda." };
+        }
+      }
+
+      // Tiket yang disembunyikan pengguna di perangkat ini — supaya tidak muncul lagi saat tiket akun dimuat ulang.
+      const HIDDEN_KEY = "yakesma_hidden_tickets_v1";
+      function getHiddenTickets() { const v = safeParse(store.getItem(HIDDEN_KEY), []); return Array.isArray(v) ? v : []; }
+      function hideTicket(code) { if (code && getHiddenTickets().indexOf(code) < 0) store.setItem(HIDDEN_KEY, JSON.stringify(getHiddenTickets().concat(code).slice(-200))); }
+      function unhideTicket(code) { store.setItem(HIDDEN_KEY, JSON.stringify(getHiddenTickets().filter((c) => c !== code))); }
+
+      // Kode verifikasi yang sedang ditunggu — disimpan supaya form kode tetap ada setelah pindah ke aplikasi email lalu kembali.
+      const VERIFY_KEY = "yakesma_verify_pending_v1";
+      function getPendingVerify(email) {
+        const v = safeParse(store.getItem(VERIFY_KEY), null);
+        return v && v.email === email && v.expiresAt > Date.now() ? v : null;
+      }
+
+      /**
+       * Muat tiket akun ke daftar "Event Saya" di perangkat ini.
+       * state: "out" (belum masuk) | "unverified" (email akun belum diverifikasi) | "ok" | "error".
+       */
+      async function syncAccountTickets() {
+        if (!getAccountToken()) return { state: "out" };
+        const res = await accountTickets();
+        if (!res.ok) return { state: res.out ? "out" : "error" };
+        if (!res.verified) return { state: "unverified", email: res.email };
+        const hidden = getHiddenTickets();
+        let added = 0;
+        res.registrations.forEach((d) => {
+          if (!d || !d.ticketCode || hidden.indexOf(d.ticketCode) >= 0) return;
+          const local = getRegistrations().find((r) => r.code === d.ticketCode);
+          if (local) {
+            const patch = serverPatch(local, d);
+            if (patch) updateRegistrationInCache(local.id, patch);
+            return;
+          }
+          saveRegistration(Object.assign(registrationFromLookup(d, res.email), { viaAccount: true }));
+          added++;
+        });
+        return { state: "ok", email: res.email, added: added };
+      }
+      /** Saat keluar dari akun: tiket yang dimuat dari akun ikut dihapus dari perangkat (tiket yang dipesan di sini tetap). */
+      function removeAccountTickets() {
+        const list = safeParse(store.getItem(REG_KEY), []);
+        store.setItem(REG_KEY, JSON.stringify(list.filter((r) => !r.viaAccount)));
+      }
+
       /** "Lupa password": minta link reset ke email (jawaban server selalu sama). */
       async function accountForgot(email) {
         try {
@@ -2890,8 +2969,67 @@
         );
       }
 
+      /** Akun sudah masuk tapi emailnya belum diverifikasi: kirim kode 6 angka ke email akun, lalu ketik di sini. */
+      function VerifyEmailPanel({ email, onVerified }) {
+        const [pending, setPending] = useState(() => getPendingVerify(email));
+        const [code, setCode] = useState("");
+        const [error, setError] = useState("");
+        const [loading, setLoading] = useState(false);
+        async function kirim() {
+          if (loading) return;
+          setError(""); setLoading(true);
+          const res = await accountVerifyRequest();
+          setLoading(false);
+          if (!res.ok) { setError(res.error); return; }
+          if (res.verified) { onVerified(); return; }
+          const p = { email: email, expiresAt: res.expiresAt };
+          store.setItem(VERIFY_KEY, JSON.stringify(p));
+          setPending(p); setCode("");
+        }
+        async function submit(e) {
+          e.preventDefault();
+          const c = code.replace(/\D/g, "");
+          if (c.length !== 6 || loading || !pending) return;
+          setError(""); setLoading(true);
+          const res = await accountVerify(c, pending.expiresAt);
+          setLoading(false);
+          if (!res.ok) { setError(res.error); return; }
+          store.removeItem(VERIFY_KEY);
+          setAccountToken(res.token);
+          onVerified();
+        }
+        return (
+          <section className="rounded-2xl border border-brand-100 bg-white p-5 shadow-sm">
+            <h2 className="font-extrabold text-brand-dark">Tampilkan semua tiket Anda</h2>
+            {!pending ? (
+              <React.Fragment>
+                <p className="mt-0.5 text-sm text-ink/55">Untuk memastikan email ini milik Anda, kami kirim kode 6 angka ke <span className="font-semibold text-brand-dark">{email}</span>. Setelah itu, tiket yang terdaftar dengan email tersebut tampil di sini.</p>
+                {error && <p className="mt-3 rounded-lg bg-orange/10 px-3 py-2 text-sm font-medium text-orange">{error}</p>}
+                <button type="button" onClick={kirim} disabled={loading}
+                  className="mt-4 flex w-full items-center justify-center rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60">
+                  {loading ? "Mengirim…" : "Kirim Kode ke Email"}
+                </button>
+              </React.Fragment>
+            ) : (
+              <React.Fragment>
+                <p className="mt-0.5 text-sm text-ink/55">Kode 6 angka sudah dikirim ke <span className="font-semibold text-brand-dark">{email}</span> dan berlaku 15 menit. Periksa juga folder Spam.</p>
+                <form onSubmit={submit} className="mt-4 space-y-3">
+                  <Field label="Kode verifikasi" value={code} onChange={(v) => setCode(v.replace(/\D/g, "").slice(0, 6))} placeholder="6 angka" inputMode="numeric" />
+                  {error && <p className="rounded-lg bg-orange/10 px-3 py-2 text-sm font-medium text-orange">{error}</p>}
+                  <button type="submit" disabled={loading || code.length !== 6}
+                    className="flex w-full items-center justify-center rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-600 disabled:cursor-not-allowed disabled:opacity-60">
+                    {loading ? "Memeriksa…" : "Verifikasi"}
+                  </button>
+                  <button type="button" onClick={kirim} disabled={loading} className="w-full text-center text-sm font-semibold text-brand hover:text-brand-dark disabled:opacity-60">Kirim ulang kode</button>
+                </form>
+              </React.Fragment>
+            )}
+          </section>
+        );
+      }
+
       /** Tiket yang didaftarkan di perangkat/browser lain: tambahkan ke daftar dengan kode tiket + email pendaftar. */
-      function AddTicketForm({ onAdded }) {
+      function AddTicketForm({ onAdded, showLoginHint }) {
         const [code, setCode] = useState("");
         const [email, setEmail] = useState("");
         const [error, setError] = useState("");
@@ -2913,6 +3051,7 @@
           }
           if (!res.data || !res.data.ticketCode) { setError("Belum bisa memeriksa tiket. Coba lagi beberapa saat lagi."); return; }
           if (!getRegistrations().some((r) => r.code === res.data.ticketCode)) saveRegistration(registrationFromLookup(res.data, em));
+          unhideTicket(res.data.ticketCode);
           setCode(""); setEmail("");
           onAdded();
         }
@@ -2929,6 +3068,9 @@
                 {loading ? "Memeriksa…" : "Tampilkan Tiket"}
               </button>
             </form>
+            {showLoginHint && (
+              <p className="mt-3 text-center text-sm text-ink/55">Punya akun? <Link to="/akun" className="font-semibold text-brand hover:text-brand-dark">Masuk</Link> untuk menampilkan semua tiket Anda sekaligus.</p>
+            )}
           </section>
         );
       }
@@ -2953,16 +3095,33 @@
             });
           });
         }
-        useEffect(() => { setRegs(getRegistrations()); refreshAll(false); }, []);
+        // Akun yang sedang masuk: tiketnya (dicari lewat email akun) dimuat otomatis ke daftar ini.
+        const [acct, setAcct] = useState(getAccountToken() ? "checking" : "out"); // out | checking | unverified | ok | error
+        const [acctEmail, setAcctEmail] = useState("");
+        function syncAkun() {
+          if (!getAccountToken()) { setAcct("out"); return; }
+          syncAccountTickets().then((r) => {
+            setAcct(r.state); setAcctEmail(r.email || "");
+            if (r.state === "ok") setRegs(getRegistrations());
+          });
+        }
+        useEffect(() => { setRegs(getRegistrations()); refreshAll(false); syncAkun(); }, []);
         useLiveRefresh(refreshAll, regs.some((r) => r.paymentStatus === "pending_transfer"));
-        function sembunyikan(id) { removeRegistration(id); setRegs(getRegistrations()); }
+        function sembunyikan(id) {
+          const r = getRegistrations().find((x) => x.id === id);
+          if (r) hideTicket(r.code);
+          removeRegistration(id); setRegs(getRegistrations());
+        }
         return (
           <Container className="space-y-6">
             <header>
               <h1 className="text-2xl font-extrabold text-brand-dark sm:text-3xl">Event Saya</h1>
-              <p className="mt-1 text-sm text-ink/60">Tiket event yang Anda daftarkan lewat browser ini.</p>
+              <p className="mt-1 text-sm text-ink/60">{acct === "ok" && acctEmail ? "Tiket yang terdaftar dengan " + acctEmail + ", dan yang dipesan lewat browser ini." : "Tiket event yang Anda daftarkan lewat browser ini."}</p>
             </header>
-            {regs.length === 0 ? (
+            {acct === "unverified" && <VerifyEmailPanel email={acctEmail} onVerified={syncAkun} />}
+            {regs.length === 0 && acct === "checking" ? (
+              <p className="rounded-2xl border border-dashed border-brand-200 bg-white/60 py-16 text-center text-sm text-ink/45">Memuat tiket dari akun Anda…</p>
+            ) : regs.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-brand-200 bg-white/60 py-16 text-center">
                 <span className="mx-auto grid size-16 place-items-center rounded-2xl bg-brand-50 text-brand"><IconTicket className="size-8" /></span>
                 <p className="mt-4 font-bold text-brand-dark">Belum ada event</p>
@@ -3041,7 +3200,7 @@
                 })}
               </div>
             )}
-            <AddTicketForm onAdded={() => { setRegs(getRegistrations()); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
+            <AddTicketForm showLoginHint={acct === "out"} onAdded={() => { setRegs(getRegistrations()); window.scrollTo({ top: 0, behavior: "smooth" }); }} />
           </Container>
         );
       }
@@ -3159,6 +3318,7 @@
           if (!res.ok) { setError(res.error); return; }
           setAccountToken(res.token);
           saveAccount({ name: res.account.name, email: res.account.email, phone: res.account.phone || "" });
+          syncAccountTickets();
           setDone(true);
         }
 
@@ -3201,7 +3361,11 @@
         const [email, setEmail] = useState("");
         const [phone, setPhone] = useState("");
         const [count, setCount] = useState(0);
+        const [tickets, setTickets] = useState(""); // hasil syncAccountTickets: "" | unverified | ok | error | out
         const [saved, setSaved] = useState(false);
+        function muatTiketAkun() {
+          syncAccountTickets().then((r) => { setTickets(r.state); setCount(getRegistrations().length); });
+        }
         // Menu Dashboard Affiliate hanya untuk pemilik kode (dibuat admin): akun yang emailnya terdaftar
         // sebagai affiliate, atau perangkat yang pernah membuka dashboard lewat link dari panitia/email.
         const hasSavedAffDash = getSavedAffiliateDashboards().length > 0;
@@ -3217,6 +3381,7 @@
             setSession("in");
             setAccount(res.account);
             setName(res.account.name); setEmail(res.account.email); setPhone(res.account.phone || "");
+            muatTiketAkun();
           });
         }, []);
 
@@ -3232,12 +3397,17 @@
           setName(acc.name); setEmail(acc.email); setPhone(acc.phone || "");
           saveAccount({ name: acc.name, email: acc.email, phone: acc.phone || "" });
           accountSession().then((res) => { if (res.ok) setAccount(res.account); }); // ambil status affiliate
+          muatTiketAkun();
         }
 
         function handleLogout() {
           clearAccountToken();
+          removeAccountTickets();
+          store.removeItem(VERIFY_KEY);
           setSession("out");
           setAccount(null);
+          setTickets("");
+          setCount(getRegistrations().length);
         }
 
         return (
@@ -3287,7 +3457,7 @@
 
             <Link to="/event-saya" className="flex items-center gap-3 rounded-2xl border border-brand-100 bg-white p-4 shadow-sm transition hover:border-brand">
               <span className="grid size-10 place-items-center rounded-xl bg-brand-50 text-brand"><IconTicket className="size-5" /></span>
-              <div className="flex-1"><p className="font-bold text-brand-dark">Event Saya</p><p className="text-sm text-ink/55">Lihat tiket & pendaftaran Anda</p></div>
+              <div className="flex-1"><p className="font-bold text-brand-dark">Event Saya</p><p className="text-sm text-ink/55">{session === "in" && tickets === "unverified" ? "Verifikasi email untuk menampilkan tiket Anda" : "Lihat tiket & pendaftaran Anda"}</p></div>
               <span className="text-brand">›</span>
             </Link>
 
