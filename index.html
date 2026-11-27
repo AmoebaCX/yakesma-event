@@ -1170,6 +1170,43 @@
         );
       }
 
+      /** Family Package yang ditawarkan event ini (satu harga untuk sejumlah peserta), atau null.
+       *  Hanya untuk event berbayar tanpa katalog paket; harga & jumlah tetap ditentukan server. */
+      function familyPackageOf(e) {
+        const f = e && e.familyPackage;
+        if (!f || !f.enabled || !(e.price > 0) || (e.packages || []).some((p) => p.active)) return null;
+        const size = Math.round(Number(f.size)), price = Math.round(Number(f.price));
+        if (!(size >= 2 && size <= 10) || !(price > 0) || price >= e.price * size) return null;
+        return { name: f.name || "Family Package", size: size, price: price, saving: e.price * size - price };
+      }
+      function FamilyPicker({ event, fam, value, onChange }) {
+        const opt = (on, pick, title, note, price, strike) => (
+          <button type="button" role="radio" aria-checked={on} onClick={pick}
+            className={"flex w-full items-start gap-3 rounded-xl border px-3.5 py-3 text-left transition " + (on ? "border-brand bg-brand-50 ring-2 ring-brand/20" : "border-brand-100 bg-white hover:border-brand")}>
+            <span className={"mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border-2 " + (on ? "border-brand" : "border-ink/25")}>
+              {on && <span className="size-2.5 rounded-full bg-brand" />}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-bold text-brand-dark">{title}</span>
+              <span className="mt-0.5 block text-xs text-ink/65">{note}</span>
+            </span>
+            <span className="shrink-0 text-right">
+              <span className="block font-extrabold text-brand-dark">{formatRupiah(price)}</span>
+              {strike ? <span className="block text-xs text-ink/45 line-through">{formatRupiah(strike)}</span> : null}
+            </span>
+          </button>
+        );
+        return (
+          <div className="mb-4">
+            <p className="mb-2 text-sm font-semibold text-brand-dark">Pilih Paket</p>
+            <div className="space-y-2" role="radiogroup">
+              {opt(!value, () => onChange(false), "Reguler", "Harga per peserta", event.price, 0)}
+              {opt(value, () => onChange(true), fam.name, fam.size + " peserta, hemat " + formatRupiah(fam.saving), fam.price, event.price * fam.size)}
+            </div>
+          </div>
+        );
+      }
+
       function EventCard({ event }) {
         const priceInfo = eventPriceInfo(event);
         const free = priceInfo.price <= 0;
@@ -2083,7 +2120,13 @@
         const [name, setName] = useState("");
         const [email, setEmail] = useState("");
         const [phone, setPhone] = useState("");
-        const [qty, setQty] = useState(1);
+        // Family Package: jumlah peserta dikunci sesuai paket; link ?paket=family langsung memilihnya.
+        const fam = hasPkgs ? null : familyPackageOf(event);
+        const [family, setFamily] = useState(() => !!fam && paketParam === "family");
+        const useFamily = !!fam && family;
+        const [qty, setQty] = useState(() => (fam && paketParam === "family" ? fam.size : 1));
+        const chooseFamily = (on) => { setFamily(on); setQty(on ? fam.size : 1); };
+        const ticketSubtotal = useFamily ? fam.price : unitPrice * qty;
         const [error, setError] = useState("");
         const [previewMsg, setPreviewMsg] = useState(""); // hanya di mode pratinjau admin
         const [done, setDone] = useState(null);
@@ -2156,7 +2199,7 @@
           }, 300);
           return () => { stale = true; clearTimeout(t); };
         }, [needsShipping, shipping.province, shipping.city, shipping.district, shipping.postalCode]);
-        const grandTotal = unitPrice * qty + shirtSurchargeTotal + sleeveSurchargeTotal + shippingFeeTotal + donation;
+        const grandTotal = ticketSubtotal + shirtSurchargeTotal + sleeveSurchargeTotal + shippingFeeTotal + donation;
 
         useEffect(() => {
           const acc = getAccount();
@@ -2268,6 +2311,7 @@
             quantity: qty,
             unitPrice: unitPrice,
             packageId: pkg ? pkg.id : undefined,
+            familyPackage: useFamily ? true : undefined,
             donationAmount: donation,
             shipping: needsShipping ? {
               address: shipping.address.trim(),
@@ -2307,8 +2351,8 @@
           const reg = {
             id: result.data.id, slug: event.slug, title: event.title, category: event.category,
             name: name.trim(), email: email.trim(), phone: phone.trim(),
-            quantity: qty, unitPrice: unitPrice, total: result.data.totalAmount,
-            packageName: pkg ? pkg.name : "",
+            quantity: qty, unitPrice: useFamily ? Math.round(fam.price / fam.size) : unitPrice, total: result.data.totalAmount,
+            packageName: useFamily ? fam.name : pkg ? pkg.name : "",
             code: result.data.ticketCode, paymentStatus: result.data.paymentStatus,
             paymentUrl: result.data.paymentUrl || null,
             uniqueCode: result.data.uniqueCode || null, paymentClaimedAt: null,
@@ -2408,6 +2452,8 @@
                 visiblePkgs.length ? <PackagePicker packages={visiblePkgs} value={pkgId} onChange={setPkgId} />
                   : <p className="mb-4 rounded-xl bg-gold/15 px-3 py-2 text-sm text-ink/70">Belum ada paket untuk peserta {MODE_LABEL[mode].toLowerCase()}.</p>
               ) : null
+            ) : fam ? (
+              <FamilyPicker event={event} fam={fam} value={useFamily} onChange={chooseFamily} />
             ) : (
               <div className="mb-4 flex items-baseline justify-between">
                 <span className="text-sm font-semibold text-ink/60">Harga</span>
@@ -2420,11 +2466,23 @@
               <Field label="Nomor WhatsApp" type="tel" value={phone} onChange={(v) => setPhone(cleanPhoneInput(v))} placeholder="08xxxxxxxxxx" inputMode="numeric" maxLength={13} />
               <div>
                 <label className="mb-1.5 block text-sm font-semibold text-brand-dark">Jumlah {free ? "Peserta" : "Tiket"}</label>
+                {useFamily ? (
+                  <p className="rounded-xl bg-brand-50 px-3.5 py-2.5 text-sm text-brand-dark">
+                    <span className="font-bold">{fam.size} peserta</span> <span className="text-ink/60">— mengikuti {fam.name}.</span>
+                  </p>
+                ) : (
                 <div className="flex items-center gap-3">
                   <button type="button" onClick={() => setQty((q) => Math.max(1, q - 1))} className="size-10 rounded-xl border border-brand-100 text-lg font-bold text-brand-dark transition hover:bg-brand-50" aria-label="Kurangi">−</button>
                   <span className="w-8 text-center text-lg font-bold text-brand-dark">{qty}</span>
                   <button type="button" onClick={() => setQty((q) => Math.min(5, q + 1))} className="size-10 rounded-xl border border-brand-100 text-lg font-bold text-brand-dark transition hover:bg-brand-50" aria-label="Tambah">+</button>
                 </div>
+                )}
+                {fam && !useFamily && qty === fam.size && (
+                  <p className="mt-2 text-xs text-ink/60">
+                    {fam.size} peserta lebih hemat {formatRupiah(fam.saving)} dengan {fam.name}.{" "}
+                    <button type="button" onClick={() => chooseFamily(true)} className="font-semibold text-brand-700 underline">Pakai {fam.name}</button>
+                  </p>
+                )}
               </div>
               {donationEnabled && (
                 <DonationField title={event.donationTitle} label={event.donationLabel} amount={donation} setAmount={setDonation}
@@ -2442,8 +2500,8 @@
             {(!free || donationEnabled) && (
               <div className="mt-4 space-y-1.5 border-t border-brand-50 pt-4">
                 <div className="flex items-center justify-between text-sm text-ink/60">
-                  <span>{pkg ? pkg.name : "Tiket"} × {qty}</span>
-                  <span>{hasPkgs && !pkg ? "—" : free ? "Gratis" : formatRupiah(unitPrice * qty)}</span>
+                  <span>{useFamily ? fam.name + " (" + fam.size + " peserta)" : (pkg ? pkg.name : "Tiket") + " × " + qty}</span>
+                  <span>{hasPkgs && !pkg ? "—" : free ? "Gratis" : formatRupiah(ticketSubtotal)}</span>
                 </div>
                 {donation > 0 && (
                   <div className="flex items-center justify-between text-sm text-ink/60">
