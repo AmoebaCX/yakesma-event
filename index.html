@@ -21,9 +21,13 @@
          ini biasanya sudah datang. -->
     <script>
       window.__YAKESMA_CONTENT_PROMISE__ = fetch("https://yakesma-event-api.vercel.app/api/content", { cache: "no-store" })
-        .then((res) => (res.ok ? res.json() : null))
+        .then((res) => {
+          // Server menjawab gangguan (mis. 503) — beda dari "belum ada event".
+          if (!res.ok) { window.__YAKESMA_CONTENT_DOWN__ = true; return null; }
+          return res.json();
+        })
         .then((body) => (body && body.events && body.events.length ? body : null))
-        .catch(() => null);
+        .catch(() => { window.__YAKESMA_CONTENT_DOWN__ = true; return null; });
     </script>
 
     <!-- React + Babel + Tailwind (semua via CDN — tanpa build, tanpa native tooling) -->
@@ -1082,7 +1086,7 @@
         return (
           <div className={"relative overflow-hidden rounded-2xl " + className}
             style={{ backgroundImage: img ? undefined : "linear-gradient(145deg," + event.gradient[0] + "," + event.gradient[1] + ")" }}>
-            {img && <img src={img} alt="" className="absolute inset-0 h-full w-full object-cover" />}
+            {img && <img src={img} alt="" loading="lazy" decoding="async" className="absolute inset-0 h-full w-full object-cover" />}
             {/* Poster asli sudah berisi logo & judul — cukup badge tanggal, tanpa teks tumpuk di atas gambar. */}
             {img ? (
               <div className="absolute bottom-3 left-3 inline-flex items-center gap-2 rounded-xl bg-white/95 px-3 py-1.5 text-brand-dark shadow-sm sm:bottom-4 sm:left-4">
@@ -4563,6 +4567,12 @@
                 Pratinjau admin: tampil sebagai pengunjung baru. Form pendaftaran tidak mengirim data.
               </div>
             )}
+            {window.__YAKESMA_CONTENT_DOWN__ && (
+              <div role="status" className="bg-orange/10 px-4 py-2 text-center text-xs font-semibold text-brand-dark">
+                Server sedang gangguan. Daftar event mungkin belum terbaru dan pendaftaran belum bisa diproses.{" "}
+                <button type="button" onClick={() => location.reload()} className="underline underline-offset-2">Muat ulang</button>
+              </div>
+            )}
             <AppHeader />
             <main className="flex-1 pb-24 pt-6 sm:pt-8">{page}</main>
             <BottomNav path={route.path} />
@@ -4677,11 +4687,23 @@
           return;
         }
 
+        // Server gangguan dan belum ada cache di perangkat ini: jangan tampilkan
+        // event bawaan (salinan lama, tidak bisa didaftari) — lebih baik kosong
+        // dengan pemberitahuan gangguan di atasnya.
+        const hideStaleDefaults = () => {
+          if (window.__YAKESMA_CONTENT_DOWN__ && !readCachedContent()) EVENTS = [];
+        };
+
+        hideStaleDefaults();
         applyBrandColors();
         root.render(<App key="fallback" />);
 
         CONTENT_PROMISE.then((data) => {
-          if (!data) return;
+          if (!data) {
+            // Gagal setelah batas tunggu 2,5 detik: render ulang supaya pemberitahuan gangguan muncul.
+            if (window.__YAKESMA_CONTENT_DOWN__) { hideStaleDefaults(); root.render(<App key="fallback" down />); }
+            return;
+          }
           applyContent(data);
           cacheContent(data);
           applyBrandColors();
