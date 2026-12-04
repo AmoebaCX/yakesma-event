@@ -968,8 +968,31 @@
       }
       const fetchProvinces = () => fetchWilayah("/provinces.json");
       const fetchRegencies = (provinceId) => fetchWilayah("/regencies/" + provinceId + ".json");
-      const fetchDistricts = (regencyId) => fetchWilayah("/districts/" + regencyId + ".json");
-      const fetchVillages = (districtId) => fetchWilayah("/villages/" + districtId + ".json");
+      /* Kecamatan dan kelurahan/desa diambil dari API Yakesma (data Kepmendagri 2025), karena data emsifa
+         tidak lengkap: mis. Kec. Cimanggis, Kota Depok hanya 4 dari 6 kelurahan (Tugu dan Curug tidak ada).
+         Kode kecamatan dari API Yakesma bertitik ("32.76.02"); kode emsifa hanya angka ("3276040"). */
+      async function fetchWilayahYakesma(qs) {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 10000);
+        try {
+          const res = await fetch(API_BASE + "/api/wilayah?" + qs, { signal: ctrl.signal });
+          if (!res.ok) return [];
+          const body = await res.json();
+          return body && Array.isArray(body.items) ? body.items : [];
+        } catch (e) {
+          return [];
+        } finally {
+          clearTimeout(t);
+        }
+      }
+      // Kalau API Yakesma gagal, daftar kecamatan emsifa dipakai (seperti sebelumnya) supaya formulir tetap jalan.
+      async function fetchDistricts(regencyId) {
+        const list = await fetchWilayahYakesma("kab=" + encodeURIComponent(regencyId));
+        return list.length ? list : fetchWilayah("/districts/" + regencyId + ".json");
+      }
+      const fetchVillages = (districtId) => districtId.indexOf(".") !== -1
+        ? fetchWilayahYakesma("kec=" + encodeURIComponent(districtId))
+        : fetchWilayah("/villages/" + districtId + ".json");
 
       /* ============ KODE POS (dicocokkan dengan kelurahan terpilih) ============
          Sumber: kodepos.vercel.app (data komunitas, CORS terbuka). Nama wilayahnya
@@ -1897,6 +1920,8 @@
         // nama wilayahnya sendiri supaya pendaftaran tidak macet (ongkir tetap dihitung dari kode pos).
         const [manual, setManual] = useState(false); // false | "gagal" (layanan mati) | "pilih" (peserta memilih)
         const postalReq = React.useRef(0);
+        // Nomor pilihan wilayah terakhir: jawaban daftar yang datang terlambat (pilihan di atasnya sudah diganti) diabaikan.
+        const listReq = React.useRef(0);
         const POSTAL_RESET = { postalCode: "", postalCheck: null, postalOverride: false };
 
         useEffect(() => {
@@ -1911,9 +1936,10 @@
             cityId: "", city: "", districtId: "", district: "", subdistrictId: "", subdistrict: "",
           }));
           setRegencies([]); setDistricts([]); setVillages([]);
-          if (!id) return;
+          const req = ++listReq.current;
+          if (!id) { setLoadingLevel(null); return; }
           setLoadingLevel("regency");
-          fetchRegencies(id).then((list) => { setRegencies(list); setLoadingLevel(null); if (!list.length) setManual("gagal"); });
+          fetchRegencies(id).then((list) => { if (req !== listReq.current) return; setRegencies(list); setLoadingLevel(null); if (!list.length) setManual("gagal"); });
         }
         function onCityChange(id) {
           const found = regencies.find((r) => r.id === id);
@@ -1923,9 +1949,10 @@
             districtId: "", district: "", subdistrictId: "", subdistrict: "",
           }));
           setDistricts([]); setVillages([]);
-          if (!id) return;
+          const req = ++listReq.current;
+          if (!id) { setLoadingLevel(null); return; }
           setLoadingLevel("district");
-          fetchDistricts(id).then((list) => { setDistricts(list); setLoadingLevel(null); if (!list.length) setManual("gagal"); });
+          fetchDistricts(id).then((list) => { if (req !== listReq.current) return; setDistricts(list); setLoadingLevel(null); if (!list.length) setManual("gagal"); });
         }
         function onDistrictChange(id) {
           const found = districts.find((d) => d.id === id);
@@ -1934,9 +1961,10 @@
             districtId: id, district: found ? found.name : "", subdistrictId: "", subdistrict: "",
           }));
           setVillages([]);
-          if (!id) return;
+          const req = ++listReq.current;
+          if (!id) { setLoadingLevel(null); return; }
           setLoadingLevel("village");
-          fetchVillages(id).then((list) => { setVillages(list); setLoadingLevel(null); if (!list.length) setManual("gagal"); });
+          fetchVillages(id).then((list) => { if (req !== listReq.current) return; setVillages(list); setLoadingLevel(null); if (!list.length) setManual("gagal"); });
         }
         function onVillageChange(id) {
           const found = villages.find((v) => v.id === id);
