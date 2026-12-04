@@ -84,6 +84,38 @@
         a.href = url; a.download = name; document.body.appendChild(a); a.click();
         document.body.removeChild(a); URL.revokeObjectURL(url);
       }
+      // Pengganti prompt(): sebagian browser (mis. browser di dalam aplikasi Claude) tidak mendukung
+      // prompt(), sehingga tombol yang memakainya diam saja. tanya() menampilkan dialog di halaman dan
+      // mengembalikan teks yang diisi, atau null kalau dibatalkan — sama seperti prompt().
+      let bukaTanya = null;
+      function tanya(pesan, awal) {
+        return new Promise((resolve) => {
+          if (!bukaTanya) { let v = null; try { v = window.prompt(pesan, awal || ""); } catch (e) {} resolve(v); return; }
+          bukaTanya({ pesan, awal: awal || "", resolve });
+        });
+      }
+      function TanyaHost() {
+        const [d, setD] = useState(null);
+        const [val, setVal] = useState("");
+        const inputRef = useRef(null);
+        useEffect(() => { bukaTanya = (x) => { setVal(x.awal); setD(x); }; return () => { bukaTanya = null; }; }, []);
+        useEffect(() => { if (d && inputRef.current) { inputRef.current.focus(); inputRef.current.select(); } }, [d]);
+        if (!d) return null;
+        const tutup = (hasil) => { d.resolve(hasil); setD(null); };
+        return (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 px-4" onMouseDown={(e) => { if (e.target === e.currentTarget) tutup(null); }}>
+            <form onSubmit={(e) => { e.preventDefault(); tutup(val); }} onKeyDown={(e) => { if (e.key === "Escape") tutup(null); }}
+              role="dialog" aria-modal="true" className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-xl">
+              <p className="whitespace-pre-line text-sm text-ink/80">{d.pesan}</p>
+              <input ref={inputRef} value={val} onChange={(e) => setVal(e.target.value)} aria-label="Isian" className={inputCls + " mt-3"} />
+              <div className="mt-4 flex justify-end gap-2">
+                <button type="button" onClick={() => tutup(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-semibold text-ink/70 hover:bg-slate-50">Batal</button>
+                <button type="submit" className="rounded-lg bg-brand px-4 py-1.5 text-sm font-bold text-white hover:bg-brand-600">OK</button>
+              </div>
+            </form>
+          </div>
+        );
+      }
       function emptyEvent() {
         return {
           slug: "", title: "", category: "Kajian", speaker: "",
@@ -93,7 +125,7 @@
           gradient: ["#28a840", "#185838"], emoji: "", imageSquare: "", imageWide: "", sizeChartImage: "", gallery: [],
           excerpt: "", about: [""], benefits: [""], featured: false,
           requiresShipping: false,
-          donationEnabled: false, donationLabel: "", donationTitle: "", preLaunch: false,
+          donationEnabled: false, donationLabel: "", donationTitle: "", preLaunch: false, followProofRequired: false,
           runSubmission: false, runMinKm: 5, submissionEnd: "", certificateTemplate: "", certificateLayout: null, certificateTemplateAlt: "", certificateLayoutAlt: null,
           packages: [],
         };
@@ -533,7 +565,7 @@
           onChange(arr);
         }
         function copyLink(link) {
-          try { navigator.clipboard.writeText(link); setCopied(link); setTimeout(() => setCopied(""), 1800); } catch (e) { prompt("Salin link ini:", link); }
+          try { navigator.clipboard.writeText(link); setCopied(link); setTimeout(() => setCopied(""), 1800); } catch (e) { tanya("Salin link ini:", link); }
         }
         return (
           <div className="sm:col-span-2 space-y-3 rounded-xl border border-brand-100 bg-brand-50/40 p-3">
@@ -869,6 +901,14 @@
                   Pendaftaran tetap otomatis ditutup setelah tanggal "Pendaftaran Ditutup".
                 </p>
               </div>
+              <div className="sm:col-span-2">
+                <Toggle label="Syarat daftar: wajib unggah bukti follow Instagram"
+                  checked={!!ev.followProofRequired} onChange={(v) => set("followProofRequired", v)} />
+                <p className="mt-1 text-xs text-ink/45">
+                  Jika aktif, formulir pendaftaran event ini menampilkan tombol follow akun Instagram lembaga (diatur di menu Pengaturan)
+                  dan kolom unggah screenshot buktinya; pendaftaran tanpa bukti ditolak. Buktinya bisa dibuka dari rincian peserta di menu Pendaftaran.
+                </p>
+              </div>
               <PackagesEditor slug={ev.slug} packages={ev.packages} onChange={(arr) => set("packages", arr)} hybrid={eventFormat(ev) === "hybrid"} />
               <Num label="Harga (Rp)" value={ev.price} onChange={(v) => set("price", v)} hint={(ev.packages || []).some((p) => p.active) ? "Tidak dipakai — event ini memakai katalog paket." : "0 = Gratis"} />
               <div className="grid grid-cols-2 gap-3">
@@ -1000,7 +1040,9 @@
                       <p className="truncate font-bold text-ink">{e.title}</p>
                       {e.featured && <span className="rounded bg-gold/20 px-1.5 py-0.5 text-[10px] font-bold text-orange">unggulan</span>}
                     </div>
-                    <p className="truncate text-xs text-ink/55">{e.category} · {formatTanggal(e.date)} · {eventFormat(e) === "offline" ? e.city : FORMAT_LABEL[eventFormat(e)]} · {formatRupiah(e.price)}</p>
+                    <p className="truncate text-xs text-ink/55">{e.store
+                      ? e.category + " · " + formatTanggal(e.date) + (e.dateEnd ? " – " + formatTanggal(e.dateEnd) : "") + " · Toko (kelola di menu Toko)"
+                      : e.category + " · " + formatTanggal(e.date) + " · " + (eventFormat(e) === "offline" ? e.city : FORMAT_LABEL[eventFormat(e)]) + " · " + formatRupiah(e.price)}</p>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <button onClick={() => move(i, -1)} title="Naik" className="grid h-8 w-8 place-items-center rounded text-ink/50 hover:bg-slate-100">▲</button>
@@ -1302,7 +1344,7 @@
 
       function RegStatusBadge({ status }) {
         const s = REG_STATUS_LABEL[status] || REG_STATUS_LABEL.free;
-        return <span className={"rounded-full px-2.5 py-1 text-[11px] font-bold " + s.cls}>{s.text}</span>;
+        return <span className={"inline-block whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-bold " + s.cls}>{s.text}</span>;
       }
 
       function sizesOf(r) { return Array.isArray(r.shirt_sizes) ? r.shirt_sizes : (r.shirt_size ? [r.shirt_size] : []); }
@@ -1575,7 +1617,14 @@
         );
       }
 
-      function PendaftaranPanel({ initialAffiliate, events }) {
+      /** Rincian pesanan toko pada satu baris pendaftaran (kolom order_items), atau null. */
+      function orderOf(r) {
+        const o = r && r.order_items;
+        return o && Array.isArray(o.items) && o.items.length ? o : null;
+      }
+      const orderQty = (o) => o.items.reduce((s, i) => s + (Number(i.qty) || 0), 0);
+
+      function PendaftaranPanel({ initialAffiliate, initialEvent, events }) {
         const [items, setItems] = useState([]);
         const [total, setTotal] = useState(0);
         const [q, setQ] = useState("");
@@ -1583,6 +1632,10 @@
         const [affiliate, setAffiliate] = useState(initialAffiliate || "");
         const [mode, setMode] = useState("");
         const [racepack, setRacepack] = useState("");
+        const [eventSlug, setEventSlug] = useState(initialEvent || "");
+        // Filter yang sedang TAMPIL di tabel (hasil "Cari" terakhir) — dipakai ekspor CSV supaya isinya sama dengan tabel.
+        const [applied, setApplied] = useState("");
+        const [editPhone, setEditPhone] = useState(null); // { id, value } saat nomor WhatsApp sedang dibetulkan
         const [loading, setLoading] = useState(true);
         const [error, setError] = useState("");
         const [busyId, setBusyId] = useState(null);
@@ -1592,15 +1645,23 @@
         const PAGE_SIZE = 50;
         const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-        async function load(targetPage) {
-          const p = targetPage || page;
-          setLoading(true); setError("");
+        // Isi kolom filter di atas tabel → parameter API. Dipakai daftar dan ekspor CSV.
+        function filterParams() {
           const params = new URLSearchParams();
-          if (q) params.set("q", q);
+          if (q.trim()) params.set("q", q.trim());
+          if (eventSlug) params.set("eventSlug", eventSlug);
           if (status) params.set("status", status);
           if (affiliate) params.set("affiliate", affiliate);
           if (mode) params.set("mode", mode);
           if (racepack) params.set("racepack", racepack);
+          return params;
+        }
+
+        async function load(targetPage) {
+          const p = targetPage || page;
+          setLoading(true); setError("");
+          const params = filterParams();
+          const terpakai = params.toString();
           params.set("page", String(p));
           params.set("pageSize", String(PAGE_SIZE));
           setPage(p);
@@ -1608,10 +1669,30 @@
           if (res.status === 401) { location.reload(); return; }
           const body = await res.json().catch(() => ({}));
           if (!res.ok) { setError(body.error || "Gagal memuat data."); setLoading(false); return; }
-          setItems(body.items || []); setTotal(body.total || 0); setLoading(false);
+          setItems(body.items || []); setTotal(body.total || 0); setApplied(terpakai); setLoading(false);
         }
 
         useEffect(() => { load(); }, []);
+
+        // Betulkan nomor WhatsApp peserta (salah ketik saat mendaftar). Pemeriksaan akhir ada di server.
+        async function simpanNomor(r) {
+          const baru = ((editPhone && editPhone.value) || "").trim();
+          if (!baru) { alert("Nomor WhatsApp baru wajib diisi."); return; }
+          if (baru === String(r.phone || "")) { setEditPhone(null); return; }
+          if (!confirm("Ganti nomor WhatsApp " + r.ticket_code + " (" + r.name + ")?\n\n" + (r.phone || "(kosong)") + "\nmenjadi\n" + baru + "\n\nPesan WhatsApp yang sudah terkirim ke nomor lama tidak dikirim ulang otomatis.")) return;
+          setBusyId(r.id);
+          const res = await apiFetch("/api/registrations/" + r.id, {
+            method: "PATCH", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ phone: baru }),
+          });
+          setBusyId(null);
+          if (res.status === 401) { location.reload(); return; }
+          const b = await res.json().catch(() => ({}));
+          if (!res.ok) { alert(b.error || "Gagal menyimpan nomor WhatsApp."); return; }
+          setEditPhone(null);
+          // Cukup baris ini yang diperbarui, supaya posisi gulir dan halaman tidak berubah.
+          setItems((list) => list.map((x) => (x.id === r.id ? Object.assign({}, x, { phone: b.phone }) : x)));
+        }
 
         async function ubahStatus(id, paymentStatus) {
           if (paymentStatus === "cancelled" && !confirm("Batalkan pendaftaran ini?")) return;
@@ -1626,7 +1707,7 @@
         }
 
         async function aturAffiliate(r) {
-          const v = prompt("Kode affiliate untuk " + r.ticket_code + " (kosongkan untuk melepas):", r.affiliate_code || "");
+          const v = await tanya("Kode affiliate untuk " + r.ticket_code + " (kosongkan untuk melepas):", r.affiliate_code || "");
           if (v === null) return;
           setBusyId(r.id);
           const res = await apiFetch("/api/registrations/" + r.id, {
@@ -1644,7 +1725,7 @@
         async function kirimUlangEmail(r) {
           const jenis = r.payment_status === "paid" ? "Pembayaran diterima" : r.payment_status === "free" ? "Pendaftaran berhasil" : "Selesaikan pembayaran";
           const lama = String(r.email || "").toLowerCase();
-          const v = prompt("Kirim ulang email \"" + jenis + "\" untuk " + r.ticket_code + " (" + r.name + ").\n\nAlamat tujuan (betulkan di sini kalau salah ketik):", /\.local$/.test(lama) ? "" : lama);
+          const v = await tanya("Kirim ulang email \"" + jenis + "\" untuk " + r.ticket_code + " (" + r.name + ").\n\nAlamat tujuan (betulkan di sini kalau salah ketik):", /\.local$/.test(lama) ? "" : lama);
           if (v === null) return;
           const tujuan = v.trim().toLowerCase();
           if (!/^\S+@\S+\.\S+$/.test(tujuan) || /\.local$/.test(tujuan)) { alert("Alamat email belum benar."); return; }
@@ -1667,11 +1748,11 @@
         async function aturRacepack(r, next) {
           let note = null;
           if (next === "picked_up") {
-            const v = prompt("Racepack " + r.ticket_code + " — " + r.name + " (" + r.quantity + " peserta" + (sizesOf(r).length ? ", jersey " + jerseyText(r) : "") + ").\n\nNama pengambil (kosongkan jika peserta sendiri):", "");
+            const v = await tanya("Racepack " + r.ticket_code + " — " + r.name + " (" + r.quantity + " peserta" + (sizesOf(r).length ? ", jersey " + jerseyText(r) : "") + ").\n\nNama pengambil (kosongkan jika peserta sendiri):", "");
             if (v === null) return;
             note = v.trim() || null;
           } else if (next === "shipped") {
-            const v = prompt("Nomor resi pengiriman racepack " + r.ticket_code + ":", r.racepack_note || "");
+            const v = await tanya("Nomor resi pengiriman " + (orderOf(r) ? "pesanan " : "racepack ") + r.ticket_code + ":", r.racepack_note || "");
             if (v === null) return;
             if (!v.trim()) { alert("Nomor resi wajib diisi."); return; }
             note = v.trim();
@@ -1686,16 +1767,39 @@
           load();
         }
 
+        // Cara ikut: peserta online pindah menjadi offline (event hybrid). Racepack ikut jadi "ambil di RPC".
+        const hybridSlugs = new Set((events || []).filter((e) => eventFormat(e) === "hybrid").map((e) => e.slug));
+        const bisaKeOffline = (r) =>
+          r.participation_mode === "online" && hybridSlugs.has(r.event_slug) && r.payment_status !== "cancelled" && !r.racepack_status;
+        async function ubahKeOffline(r) {
+          const pesan = "Ubah " + r.ticket_code + " (" + r.name + ") dari ONLINE menjadi OFFLINE?\n\n"
+            + (r.racepack_method ? "- Racepack tidak lagi dikirim: peserta mengambil sendiri di RPC.\n" : "")
+            + "- Total pembayaran tidak berubah" + (r.address ? " (ongkir yang sudah termasuk tidak dikembalikan otomatis)" : "") + ".\n"
+            + "- Peserta tidak diberi tahu otomatis, kabari lewat WhatsApp.\n"
+            + "- Perubahan ini tidak bisa dibalik dari panel admin.";
+          if (!confirm(pesan)) return;
+          setBusyId(r.id);
+          const res = await apiFetch("/api/registrations/" + r.id, {
+            method: "PATCH", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ participationMode: "offline" }),
+          });
+          setBusyId(null);
+          if (!res.ok) { const b = await res.json().catch(() => ({})); alert(b.error || "Gagal mengubah cara ikut."); }
+          load();
+        }
+
+        // Ekspor mengikuti filter yang sedang TAMPIL di tabel (semua halaman), bukan isi kolom yang belum dicari.
         async function ekspor() {
-          const params = new URLSearchParams();
-          if (status) params.set("status", status);
-          if (affiliate) params.set("affiliate", affiliate);
-          if (mode) params.set("mode", mode);
-          const res = await apiFetch("/api/registrations/export?" + params.toString());
+          const res = await apiFetch("/api/registrations/export" + (applied ? "?" + applied : ""));
+          if (res.status === 401) { location.reload(); return; }
           if (!res.ok) { alert("Gagal mengekspor."); return; }
           const text = await res.text();
-          download("pendaftaran-yakesma.csv", text, "text/csv;charset=utf-8");
+          const ap = new URLSearchParams(applied);
+          const slugTerpakai = ap.get("eventSlug");
+          ap.delete("eventSlug");
+          download("pendaftaran-" + (slugTerpakai || "yakesma") + (ap.toString() ? "-terfilter" : "") + ".csv", text, "text/csv;charset=utf-8");
         }
+        const filterBelumDiterapkan = !loading && filterParams().toString() !== applied;
 
         return (
           <div className="space-y-4">
@@ -1703,14 +1807,20 @@
               <h2 className="text-lg font-extrabold text-brand-dark">Pendaftaran <span className="text-ink/40">({total})</span></h2>
               <div className="flex items-center gap-2">
                 {!adding && <button onClick={() => setAdding(true)} className="rounded-lg bg-brand px-3 py-1.5 text-xs font-bold text-white hover:bg-brand-600">+ Tambah peserta</button>}
-                <button onClick={ekspor} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-ink/70 hover:bg-slate-50">Ekspor CSV</button>
+                <button onClick={ekspor} disabled={loading}
+                  title={applied ? "Mengunduh " + total + " pendaftaran sesuai filter yang tampil di tabel" : "Mengunduh semua pendaftaran"}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-ink/70 hover:bg-slate-50 disabled:opacity-50">{applied ? "Ekspor CSV (" + total + ")" : "Ekspor CSV"}</button>
               </div>
             </div>
             {adding && <ManualEntryPanel events={events} onClose={() => setAdding(false)} onSaved={() => load(1)} />}
 
             <div className="flex flex-wrap gap-2">
               <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && load(1)}
-                placeholder="Cari nama/email/telepon/kode tiket, atau nominal mutasi (mis. 128047)…" className={inputCls + " max-w-xs"} />
+                placeholder="Cari nama/email/telepon/kode tiket, atau nominal mutasi (mis. 128047)…" className={inputCls + " min-w-[240px] max-w-xl flex-1"} />
+              <select value={eventSlug} onChange={(e) => setEventSlug(e.target.value)} aria-label="Saring menurut event" className={inputCls + " max-w-[240px]"}>
+                <option value="">Semua event</option>
+                {(events || []).map((e) => <option key={e.slug} value={e.slug}>{e.title}</option>)}
+              </select>
               <select value={status} onChange={(e) => setStatus(e.target.value)} className={inputCls + " max-w-[220px]"}>
                 <option value="">Semua status</option>
                 <option value="free">Gratis</option>
@@ -1733,25 +1843,26 @@
                 <option value="done">Sudah diambil/dikirim</option>
               </select>
               <button onClick={() => load(1)} className="rounded-lg bg-brand px-4 py-2 text-sm font-bold text-white hover:bg-brand-600">Cari</button>
+              {filterBelumDiterapkan && <span className="self-center text-xs font-semibold text-orange">Filter diubah, klik Cari untuk menerapkan.</span>}
             </div>
 
             {error && <p className="rounded-lg bg-orange/10 px-3 py-2 text-sm text-orange">{error}</p>}
             {loading ? (
               <p className="py-8 text-center text-sm text-ink/40">Memuat…</p>
             ) : items.length === 0 ? (
-              <p className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-ink/50">Belum ada pendaftaran.</p>
+              <p className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-ink/50">{applied ? "Tidak ada pendaftaran yang cocok dengan filter ini." : "Belum ada pendaftaran."}</p>
             ) : (
               <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
-                <table className="w-full text-sm">
+                <table className="w-full min-w-[1040px] text-sm">
                   <thead>
-                    <tr className="border-b border-slate-200 text-left text-xs uppercase tracking-wide text-ink/40">
-                      <th className="px-3 py-2">Pendaftar</th>
-                      <th className="px-3 py-2">Event</th>
+                    <tr className="whitespace-nowrap border-b border-slate-200 text-left text-xs uppercase tracking-wide text-ink/40">
+                      <th className="min-w-[224px] px-3 py-2">Pendaftar</th>
+                      <th className="min-w-[170px] px-3 py-2">Event</th>
                       <th className="px-3 py-2">Qty</th>
                       <th className="px-3 py-2">Total</th>
                       <th className="px-3 py-2">Kode</th>
                       <th className="px-3 py-2">Status</th>
-                      <th className="px-3 py-2">Racepack</th>
+                      <th className="px-3 py-2">Racepack / Kirim</th>
                       <th className="px-3 py-2">Aksi</th>
                     </tr>
                   </thead>
@@ -1760,7 +1871,11 @@
                       const hasShipping = !!r.address;
                       const donationAmount = Number(r.donation_amount) || 0;
                       const sizesArr = sizesOf(r);
-                      const hasDetail = hasShipping || donationAmount > 0 || sizesArr.length > 0;
+                      // Domisili tanpa alamat kirim (mis. kelas gratis yang menanyakan provinsi & kota peserta).
+                      const domicile = !hasShipping ? [r.city, r.province].filter(Boolean).join(", ") : "";
+                      const hasFollowProof = !!r.follow_proof_path;
+                      const order = orderOf(r);
+                      const hasDetail = hasShipping || donationAmount > 0 || sizesArr.length > 0 || !!domicile || hasFollowProof || !!order;
                       const expanded = expandedId === r.id;
                       const settled = r.payment_status === "paid" || r.payment_status === "free";
                       const shirtSurcharge = r.shirt_surcharge != null
@@ -1774,11 +1889,26 @@
                           <tr className="border-b border-slate-100 last:border-0">
                             <td className="px-3 py-2">
                               <p className="font-semibold text-ink">{r.name}</p>
-                              <p className="text-xs text-ink/50">{r.email} · {r.phone}</p>
+                              <p className="text-xs text-ink/50 [overflow-wrap:anywhere]">{r.email} · <span className="whitespace-nowrap">{r.phone}</span>
+                                {!(editPhone && editPhone.id === r.id) && (
+                                  <button type="button" disabled={busyId === r.id} onClick={() => setEditPhone({ id: r.id, value: r.phone || "" })} title="Betulkan nomor WhatsApp peserta"
+                                    className="ml-1.5 whitespace-nowrap font-semibold text-ink/40 underline decoration-dotted underline-offset-2 hover:text-brand-700 disabled:opacity-50">ubah nomor</button>
+                                )}
+                              </p>
+                              {editPhone && editPhone.id === r.id && (
+                                <form onSubmit={(e) => { e.preventDefault(); simpanNomor(r); }} className="mt-1 flex flex-wrap items-center gap-1.5">
+                                  <input autoFocus value={editPhone.value} onChange={(e) => setEditPhone({ id: r.id, value: e.target.value })}
+                                    onKeyDown={(e) => { if (e.key === "Escape") setEditPhone(null); }}
+                                    inputMode="tel" aria-label={"Nomor WhatsApp baru untuk " + r.ticket_code} placeholder="081234567890"
+                                    className="w-28 rounded-md border border-slate-300 px-2 py-1 text-xs outline-none focus:border-brand focus:ring-2 focus:ring-brand/20" />
+                                  <button type="submit" disabled={busyId === r.id} className="rounded-md bg-brand px-2 py-1 text-[11px] font-bold text-white hover:bg-brand-600 disabled:opacity-50">Simpan</button>
+                                  <button type="button" onClick={() => setEditPhone(null)} className="rounded-md px-1.5 py-1 text-[11px] font-semibold text-ink/50 hover:text-ink">Batal</button>
+                                </form>
+                              )}
                               {(settled || (r.payment_status === "pending_transfer" && !r.payment_claimed_at)) && (
                                 <button disabled={busyId === r.id} onClick={() => kirimUlangEmail(r)}
                                   title={r.payment_status === "paid" ? "Kirim ulang email Pembayaran diterima" : r.payment_status === "free" ? "Kirim ulang email Pendaftaran berhasil" : "Kirim ulang email Selesaikan pembayaran"}
-                                  className="mt-1 block rounded px-1.5 py-0.5 text-[10px] font-bold text-ink/40 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50">
+                                  className="mt-1 block whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-bold text-ink/40 hover:bg-brand-50 hover:text-brand-700 disabled:opacity-50">
                                   Kirim ulang email
                                 </button>
                               )}
@@ -1790,26 +1920,36 @@
                                   {r.package_name}{r.is_internal && <span className="ml-1 rounded-full bg-gold/25 px-1.5 py-0.5 text-[10px] text-orange">Internal</span>}
                                 </p>
                               )}
-                              <p className="text-xs text-ink/40">{formatTanggal(r.event_date)}</p>
-                              {r.participation_mode && (
+                              {order && (
+                                <p className="max-w-[260px] text-xs text-ink/60">{order.items.map((i) => i.qty + "× " + i.name + (i.variant ? " (" + i.variant + ")" : "")).join("; ")}</p>
+                              )}
+                              {!order && <p className="whitespace-nowrap text-xs text-ink/40">{formatTanggal(r.event_date)}</p>}
+                              {order && <span className="mt-0.5 inline-block rounded-full bg-gold/25 px-1.5 py-0.5 text-[10px] font-bold text-orange">Pesanan toko{order.phase === "preorder" ? " · pre-order" : ""}</span>}
+                              {!order && r.participation_mode && (
                                 <span className={"mt-0.5 inline-block rounded-full px-1.5 py-0.5 text-[10px] font-bold " + (r.participation_mode === "offline" ? "bg-gold/25 text-orange" : "bg-brand-50 text-brand-700")}>
                                   {r.participation_mode === "offline" ? "Offline" : "Online"}
                                 </span>
                               )}
+                              {bisaKeOffline(r) && (
+                                <button type="button" disabled={busyId === r.id} onClick={() => ubahKeOffline(r)}
+                                  className="mt-1 block whitespace-nowrap text-[11px] font-semibold text-ink/50 underline decoration-dotted underline-offset-2 hover:text-orange disabled:opacity-50">
+                                  Ubah ke offline
+                                </button>
+                              )}
                             </td>
-                            <td className="px-3 py-2">{r.quantity}</td>
-                            <td className="px-3 py-2 font-semibold">
+                            <td className="px-3 py-2">{order ? orderQty(order) : r.quantity}</td>
+                            <td className="whitespace-nowrap px-3 py-2 font-semibold">
                               {formatRupiah(r.total_amount)}
                               {uniqueCode > 0 && <p className="text-[10px] font-normal text-ink/45">kode unik {uniqueCode}</p>}
                             </td>
-                            <td className="px-3 py-2 font-mono text-xs">
+                            <td className="whitespace-nowrap px-3 py-2 font-mono text-xs">
                               {r.ticket_code}
                               <button disabled={busyId === r.id} onClick={() => aturAffiliate(r)} title="Atur kode affiliate"
                                 className={"mt-1 block rounded px-1.5 py-0.5 text-[10px] font-bold " + (r.affiliate_code ? "bg-brand-50 text-brand-700" : "text-ink/30 hover:text-brand-700")}>
                                 {r.affiliate_code ? "Aff: " + r.affiliate_code : "+ affiliate"}
                               </button>
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="whitespace-nowrap px-3 py-2">
                               <RegStatusBadge status={r.payment_status} />
                               {r.payment_status === "paid" && r.confirmed_by && (
                                 <p className="mt-1 text-[10px] text-ink/40">via {r.confirmed_by}</p>
@@ -1818,10 +1958,10 @@
                                 <p className="mt-1 text-[10px] text-orange">Otomatis: belum bayar 24 jam</p>
                               )}
                               {r.payment_status === "pending_transfer" && r.payment_claimed_at && (
-                                <p className="mt-1 rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700" title={"Diklik " + new Date(r.payment_claimed_at).toLocaleString("id-ID")}>Peserta sudah bayar — cek mutasi</p>
+                                <p className="mt-1 w-fit rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-bold text-brand-700" title={"Diklik " + new Date(r.payment_claimed_at).toLocaleString("id-ID")}>Sudah bayar — cek mutasi</p>
                               )}
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="whitespace-nowrap px-3 py-2">
                               {r.racepack_method && (
                                 <div className="mb-1 text-[11px]">
                                   <p className="font-semibold text-ink/60">{r.racepack_method === "pickup" ? "Ambil di RPC" : "Dikirim"}</p>
@@ -1851,7 +1991,7 @@
                                 <span className="text-xs text-ink/30">—</span>
                               )}
                             </td>
-                            <td className="px-3 py-2">
+                            <td className="whitespace-nowrap px-3 py-2">
                               <div className="flex gap-2">
                                 {r.payment_status === "pending_transfer" && (
                                   <button disabled={busyId === r.id} onClick={() => ubahStatus(r.id, "paid")}
@@ -1881,17 +2021,37 @@
                                       <p><span className="font-semibold text-ink/60">Kecamatan:</span> {r.district}</p>
                                       <p><span className="font-semibold text-ink/60">Kota/Kabupaten:</span> {r.city}</p>
                                       <p><span className="font-semibold text-ink/60">Provinsi:</span> {r.province}</p>
-                                      <p><span className="font-semibold text-ink/60">Jersey:</span> {sizesArr.length ? jerseyText(r) : "-"}</p>
+                                      {!order && <p><span className="font-semibold text-ink/60">Jersey:</span> {sizesArr.length ? jerseyText(r) : "-"}</p>}
                                       <p><span className="font-semibold text-ink/60">Kurir:</span> {r.courier}</p>
                                     </React.Fragment>
+                                  )}
+                                  {domicile && (
+                                    <p><span className="font-semibold text-ink/60">Domisili:</span> {domicile}</p>
+                                  )}
+                                  {hasFollowProof && (
+                                    <p><span className="font-semibold text-ink/60">Bukti follow Instagram:</span>{" "}
+                                      {r.follow_proof_url
+                                        ? <a href={r.follow_proof_url} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand underline">Lihat gambar</a>
+                                        : <span className="text-ink/50">ada, muat ulang daftar untuk membukanya</span>}
+                                    </p>
                                   )}
                                   {!hasShipping && sizesArr.length > 0 && (
                                     <p><span className="font-semibold text-ink/60">Jersey:</span> {jerseyText(r)}</p>
                                   )}
-                                  {donationAmount > 0 && (
+                                  {donationAmount > 0 && !order && (
                                     <p><span className="font-semibold text-ink/60">Donasi:</span> {formatRupiah(donationAmount)}</p>
                                   )}
-                                  <p className="sm:col-span-2"><span className="font-semibold text-ink/60">Rincian Biaya:</span> Tiket {formatRupiah(r.unit_price * r.quantity)}{shirtSurcharge > 0 ? " + Tambahan jersey " + formatRupiah(shirtSurcharge) : ""}{shippingFee > 0 ? " + Ongkir " + formatRupiah(shippingFee) : ""}{donationAmount > 0 ? " + Donasi " + formatRupiah(donationAmount) : ""}{uniqueCode > 0 ? " + Kode unik " + formatRupiah(uniqueCode) : ""} = {formatRupiah(r.total_amount)}</p>
+{order ? (
+                                    <div className="sm:col-span-2">
+                                      <p className="font-semibold text-ink/60">Rincian pesanan:</p>
+                                      <ul className="mt-0.5 space-y-0.5">
+                                        {order.items.map((it, n) => <li key={n}>{it.qty} × {it.name}{it.variant ? " (" + it.variant + ")" : ""} @ {formatRupiah(it.price)}</li>)}
+                                      </ul>
+                                      <p className="mt-1">Subtotal {formatRupiah(order.subtotal)} + Ongkir {formatRupiah(order.shippingFee)} ({order.weightKg} kg){order.infak > 0 ? " + Infak " + formatRupiah(order.infak) : ""}{uniqueCode > 0 ? " + Kode unik " + formatRupiah(uniqueCode) : ""} = {formatRupiah(r.total_amount)}</p>
+                                    </div>
+                                  ) : (
+                                                                    <p className="sm:col-span-2"><span className="font-semibold text-ink/60">Rincian Biaya:</span> Tiket {formatRupiah(r.unit_price * r.quantity)}{shirtSurcharge > 0 ? " + Tambahan jersey " + formatRupiah(shirtSurcharge) : ""}{shippingFee > 0 ? " + Ongkir " + formatRupiah(shippingFee) : ""}{donationAmount > 0 ? " + Donasi " + formatRupiah(donationAmount) : ""}{uniqueCode > 0 ? " + Kode unik " + formatRupiah(uniqueCode) : ""} = {formatRupiah(r.total_amount)}</p>
+                                  )}
                                 </div>
                               </td>
                             </tr>
@@ -2462,7 +2622,7 @@
 
         async function copyLink(a) {
           try { await navigator.clipboard.writeText(a.dashboardUrl); setCopiedId(a.id); setTimeout(() => setCopiedId(null), 2000); }
-          catch (e) { prompt("Salin link halaman affiliate:", a.dashboardUrl); }
+          catch (e) { tanya("Salin link halaman affiliate:", a.dashboardUrl); }
         }
         function waLink(a) {
           const phone = (a.phone || "").replace(/^0/, "62");
@@ -2740,7 +2900,7 @@
         async function review(item, status) {
           let rejectReason = "";
           if (status === "rejected") {
-            rejectReason = prompt("Alasan penolakan (ditampilkan ke peserta):", "Screenshot tidak menunjukkan jarak/waktu/tanggal dengan jelas.");
+            rejectReason = await tanya("Alasan penolakan (ditampilkan ke peserta):", "Screenshot tidak menunjukkan jarak/waktu/tanggal dengan jelas.");
             if (rejectReason == null) return;
             rejectReason = rejectReason.trim();
             if (!rejectReason) { alert("Alasan wajib diisi."); return; }
@@ -2932,6 +3092,547 @@
       }
 
       /* ============ LOGIN ADMIN ============ */
+      /* ============ TOKO (event berbentuk katalog produk, mis. IBF) ============
+         Sebuah event menjadi toko setelah "Jadikan toko" ditekan di sini. Produk, banner, rekening, dan QRIS
+         khusus toko disimpan di server lewat /api/admin/store/… (terpisah dari konten event, tidak ikut
+         simpan-otomatis). Setiap bagian punya tombol Simpan sendiri. Pesanan toko tampil di tab Pendaftaran. */
+      async function tokoFetch(path, opts) {
+        try {
+          const res = await apiFetch(path, opts);
+          if (res.status === 401) { location.reload(); return { ok: false, error: "Sesi berakhir." }; }
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) return { ok: false, status: res.status, error: body.error || "Gagal memproses permintaan." };
+          return { ok: true, data: body };
+        } catch (e) {
+          return { ok: false, error: "Tidak bisa terhubung ke server." };
+        }
+      }
+      const tokoJson = (method, body) => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      /** Unggah gambar toko: diperkecil dulu di browser supaya halaman toko ringan dan kuota penyimpanan hemat. */
+      async function uploadStoreImage(file, maxSide) {
+        try {
+          let toUpload = file;
+          try { toUpload = await compressImageForUpload(file, maxSide, 0.8); } catch (e) {}
+          const form = new FormData();
+          form.append("file", toUpload);
+          const res = await apiFetch("/api/content/image", { method: "POST", body: form });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) return { ok: false, error: body.error || "Gagal mengunggah gambar." };
+          return { ok: true, url: body.url };
+        } catch (e) {
+          return { ok: false, error: "Tidak bisa terhubung ke server." };
+        }
+      }
+      const rupiahToko = (n) => "Rp" + (Number(n) || 0).toLocaleString("id-ID");
+      const FASE_TOKO = {
+        soon: { text: "Belum dibuka", cls: "bg-gold/25 text-orange" },
+        open: { text: "Buka", cls: "bg-brand-50 text-brand-700" },
+        preorder: { text: "Buka (pre-order)", cls: "bg-brand-50 text-brand-700" },
+        closed: { text: "Tutup", cls: "bg-slate-200 text-ink/60" },
+      };
+      const btnUtama = "rounded-lg bg-brand px-4 py-2 text-sm font-bold text-white hover:bg-brand-600 disabled:opacity-50";
+      const btnBiasa = "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-ink/70 hover:bg-slate-50 disabled:opacity-50";
+
+      function emptyProduct() {
+        return { name: "", description: "", price: 0, strikePrice: 0, weightGrams: 0, stock: 0, images: [], variantGroups: [], active: true, sortOrder: 0 };
+      }
+
+      function ProdukForm({ slug, initial, onSaved, onCancel }) {
+        const isNew = !initial.id;
+        const [p, setP] = useState(() => Object.assign(emptyProduct(), clone(initial)));
+        // Varian diketik sebagai teks: pilihan dipisah koma.
+        // images: foto per pilihan, { "Desain 1": url }. Kuncinya nama pilihan persis seperti diketik.
+        const [groups, setGroups] = useState(() => (initial.variantGroups || []).map((g) => ({ name: g.name, text: g.options.join(", "), images: Object.assign({}, g.images || {}) })));
+        const pilihanDari = (text) => { const out = []; text.split(",").map((o) => o.trim()).filter(Boolean).forEach((o) => { if (out.indexOf(o) === -1) out.push(o); }); return out; };
+        const [uploading, setUploading] = useState(false);
+        const [saving, setSaving] = useState(false);
+        const [error, setError] = useState("");
+        const set = (k, v) => setP((x) => Object.assign({}, x, { [k]: v }));
+
+        async function tambahFoto(e) {
+          const files = Array.from(e.target.files || []);
+          e.target.value = "";
+          if (!files.length) return;
+          setError(""); setUploading(true);
+          let images = p.images.slice();
+          for (const f of files) {
+            if (images.length >= 6) { setError("Maksimal 6 foto per produk."); break; }
+            const res = await uploadStoreImage(f, 1200);
+            if (!res.ok) { setError(res.error); break; }
+            images = images.concat(res.url);
+            set("images", images);
+          }
+          setUploading(false);
+        }
+        async function fotoVarian(e, gi, opt) {
+          const file = e.target.files && e.target.files[0];
+          e.target.value = "";
+          if (!file) return;
+          setError(""); setUploading(true);
+          const res = await uploadStoreImage(file, 1200);
+          setUploading(false);
+          if (!res.ok) { setError(res.error); return; }
+          setGroups((gs) => gs.map((x, j) => (j === gi ? Object.assign({}, x, { images: Object.assign({}, x.images, { [opt]: res.url }) }) : x)));
+        }
+        const hapusFotoVarian = (gi, opt) => setGroups((gs) => gs.map((x, j) => {
+          if (j !== gi) return x;
+          const images = Object.assign({}, x.images); delete images[opt];
+          return Object.assign({}, x, { images });
+        }));
+        const pindahFoto = (i, d) => {
+          const arr = p.images.slice(); const j = i + d;
+          if (j < 0 || j >= arr.length) return;
+          const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+          set("images", arr);
+        };
+
+        async function simpan(e) {
+          e.preventDefault();
+          const variantGroups = groups
+            .map((g) => {
+              const options = pilihanDari(g.text);
+              const images = {};
+              options.forEach((o) => { if (g.images && g.images[o]) images[o] = g.images[o]; });
+              return { name: g.name.trim(), options, images };
+            })
+            .filter((g) => g.name || g.options.length);
+          if (variantGroups.some((g) => !g.name || !g.options.length)) { setError("Setiap varian butuh nama (mis. Warna) dan minimal satu pilihan."); return; }
+          // Batas panjang sama dengan server; tanpa pemeriksaan ini teks yang kepanjangan terpotong diam-diam saat disimpan.
+          const namaVarianPanjang = variantGroups.find((g) => g.name.length > 30);
+          if (namaVarianPanjang) { setError("Nama varian \"" + namaVarianPanjang.name + "\" terlalu panjang. Maksimal 30 huruf."); return; }
+          const pilihanPanjang = variantGroups.reduce((found, g) => found || g.options.find((o) => o.length > 40), null);
+          if (pilihanPanjang) { setError("Pilihan varian \"" + pilihanPanjang + "\" terlalu panjang (" + pilihanPanjang.length + " huruf). Maksimal 40 huruf per pilihan."); return; }
+          if (!p.name.trim()) { setError("Nama produk wajib diisi."); return; }
+          if (p.name.trim().length > 120) { setError("Nama produk terlalu panjang. Maksimal 120 huruf."); return; }
+          if (!(p.price >= 1000)) { setError("Harga jual minimal Rp1.000."); return; }
+          if (p.strikePrice && p.strikePrice <= p.price) { setError("Harga coret harus lebih besar dari harga jual. Kosongkan (0) bila tidak ada diskon."); return; }
+          if (!(p.weightGrams >= 1)) { setError("Berat produk wajib diisi dalam gram. Dipakai untuk menghitung ongkir."); return; }
+          setError(""); setSaving(true);
+          const payload = {
+            name: p.name, description: p.description, price: p.price, strikePrice: p.strikePrice || 0, weightGrams: p.weightGrams,
+            stock: p.stock, images: p.images, variantGroups, active: p.active, sortOrder: p.sortOrder || 0,
+          };
+          if (!isNew) payload.stockWas = initial.stock;
+          const res = isNew
+            ? await tokoFetch("/api/admin/store/" + slug + "/products", tokoJson("POST", payload))
+            : await tokoFetch("/api/admin/store/products/" + initial.id, tokoJson("PATCH", payload));
+          setSaving(false);
+          if (!res.ok) { setError(res.error); return; }
+          onSaved(res.data.product);
+        }
+
+        const disc = p.strikePrice > p.price && p.price > 0 ? Math.round((1 - p.price / p.strikePrice) * 100) : 0;
+        return (
+          <form onSubmit={simpan} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="font-bold text-ink">{isNew ? "Produk baru" : "Ubah produk"}</h3>
+              <Toggle label="Tampil di toko" checked={p.active} onChange={(v) => set("active", v)} />
+            </div>
+            <Text label="Nama produk" value={p.name} onChange={(v) => set("name", v)} placeholder="mis. Komik Sahabat Palestina Jilid 1" />
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <Num label="Harga jual (Rp)" value={p.price} onChange={(v) => set("price", v)} />
+              <Num label="Harga coret (Rp)" value={p.strikePrice} onChange={(v) => set("strikePrice", v)} hint={disc ? "Tampil diskon " + disc + "%" : "0 = tanpa harga coret"} />
+              <Num label="Berat (gram)" value={p.weightGrams} onChange={(v) => set("weightGrams", v)} hint="Termasuk kemasan. Ongkir dihitung per kg." />
+              <Num label="Stok tersedia" value={p.stock} onChange={(v) => set("stock", v)} hint={isNew ? "0 = tampil \"Stok habis\"" : "Sudah dikurangi pesanan yang berjalan"} />
+            </div>
+            <Area label="Deskripsi" value={p.description} onChange={(v) => set("description", v)} rows={5} hint="Baris kosong memisahkan paragraf." />
+
+            <div>
+              <Label>Foto produk</Label>
+              <div className="flex flex-wrap gap-3">
+                {p.images.map((src, i) => (
+                  <div key={src} className="w-24">
+                    <div className="relative aspect-square overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                      <img src={src} alt="" className="h-full w-full object-cover" />
+                      {i === 0 && <span className="absolute left-1 top-1 rounded bg-brand px-1 text-[10px] font-bold text-white">Utama</span>}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-[11px] font-semibold text-ink/50">
+                      <span>
+                        <button type="button" disabled={i === 0} onClick={() => pindahFoto(i, -1)} className="px-1 hover:text-ink disabled:opacity-30" aria-label="Geser ke kiri">‹</button>
+                        <button type="button" disabled={i === p.images.length - 1} onClick={() => pindahFoto(i, 1)} className="px-1 hover:text-ink disabled:opacity-30" aria-label="Geser ke kanan">›</button>
+                      </span>
+                      <button type="button" onClick={() => set("images", p.images.filter((x) => x !== src))} className="text-orange hover:underline">Hapus</button>
+                    </div>
+                  </div>
+                ))}
+                {p.images.length < 6 && (
+                  <label className="grid aspect-square w-24 cursor-pointer place-items-center rounded-lg border border-dashed border-slate-300 bg-white text-center text-xs font-semibold text-ink/55 hover:bg-slate-50">
+                    {uploading ? "Mengunggah…" : "+ Foto"}
+                    <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="hidden" onChange={tambahFoto} disabled={uploading} />
+                  </label>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-ink/45">Foto persegi (1:1), maksimal 6. Foto pertama tampil di kartu produk. Gambar diperkecil otomatis saat diunggah.</p>
+            </div>
+
+            <div>
+              <Label>Varian (opsional)</Label>
+              <div className="space-y-2">
+                {groups.map((g, i) => (
+                  <div key={i} className="flex flex-wrap items-start gap-2">
+                    <input className={inputCls + " max-w-[150px]"} value={g.name} placeholder="mis. Warna" aria-label="Nama varian" disabled={uploading}
+                      onChange={(e) => setGroups(groups.map((x, j) => (j === i ? Object.assign({}, x, { name: e.target.value }) : x)))} />
+                    <input className={inputCls + " min-w-[220px] flex-1"} value={g.text} placeholder="Pilihan dipisah koma, mis. Hitam, Putih" aria-label="Pilihan varian" disabled={uploading}
+                      onChange={(e) => setGroups(groups.map((x, j) => (j === i ? Object.assign({}, x, { text: e.target.value }) : x)))} />
+                    <button type="button" disabled={uploading} onClick={() => setGroups(groups.filter((_, j) => j !== i))} className="px-2 py-2 text-sm font-semibold text-orange hover:underline disabled:opacity-40">Hapus</button>
+                    {pilihanDari(g.text).length > 0 && (
+                      <div className="flex w-full flex-wrap gap-2 rounded-lg bg-slate-50 p-2">
+                        {pilihanDari(g.text).map((o) => {
+                          const src = g.images && g.images[o];
+                          return (
+                            <div key={o} className="w-20 text-center">
+                              <label className={"relative grid aspect-square w-20 cursor-pointer place-items-center overflow-hidden rounded-lg border bg-white text-[11px] font-semibold text-ink/50 hover:bg-slate-50 " + (src ? "border-slate-200" : "border-dashed border-slate-300")}>
+                                {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : (uploading ? "…" : "+ Foto")}
+                                <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" aria-label={"Foto untuk " + o} onChange={(e) => fotoVarian(e, i, o)} disabled={uploading} />
+                              </label>
+                              <p className="mt-1 line-clamp-2 break-words text-[11px] leading-tight text-ink/70" title={o}>{o}</p>
+                              {src && <button type="button" disabled={uploading} onClick={() => hapusFotoVarian(i, o)} className="text-[11px] font-semibold text-orange hover:underline disabled:opacity-40">Hapus foto</button>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+              {groups.length < 3 && (
+                <button type="button" disabled={uploading} onClick={() => setGroups(groups.concat({ name: groups.length === 0 ? "Desain" : groups.length === 1 ? "Warna" : "", text: "", images: {} }))}
+                  className="mt-2 text-sm font-semibold text-brand hover:underline">+ Tambah varian</button>
+              )}
+              <p className="mt-1 text-xs text-ink/45">Pembeli wajib memilih satu pilihan dari tiap varian. Harga dan stok berlaku untuk semua varian produk ini. Foto pilihan (opsional) tampil saat pembeli memilihnya; kalau nama pilihan diubah, unggah ulang fotonya.</p>
+            </div>
+
+            <div className="max-w-[160px]"><Num label="Urutan tampil" value={p.sortOrder} onChange={(v) => set("sortOrder", v)} hint="Angka kecil tampil lebih dulu" /></div>
+
+            {error && <p role="alert" className="rounded-lg bg-orange/10 px-3 py-2 text-sm font-semibold text-orange">{error}</p>}
+            <div className="flex gap-2">
+              <button type="submit" disabled={saving || uploading} className={btnUtama}>{saving ? "Menyimpan…" : "Simpan produk"}</button>
+              <button type="button" onClick={onCancel} className={btnBiasa}>Batal</button>
+            </div>
+          </form>
+        );
+      }
+
+      function TokoProduk({ slug, products, reload }) {
+        const [editing, setEditing] = useState(null); // null | "new" | id produk
+        const [busyId, setBusyId] = useState(null);
+        async function hapus(p) {
+          if (!confirm("Hapus produk \"" + p.name + "\"?\n\nPesanan yang sudah ada tidak berubah. Kalau hanya ingin menyembunyikan, matikan \"Tampil di toko\".")) return;
+          setBusyId(p.id);
+          const res = await tokoFetch("/api/admin/store/products/" + p.id, { method: "DELETE" });
+          setBusyId(null);
+          if (!res.ok) alert(res.error);
+          reload();
+        }
+        if (editing) {
+          const initial = editing === "new" ? Object.assign(emptyProduct(), { sortOrder: (products.length + 1) * 10 }) : products.find((x) => x.id === editing);
+          if (initial) return <ProdukForm key={editing} slug={slug} initial={initial} onSaved={() => { setEditing(null); reload(); }} onCancel={() => setEditing(null)} />;
+        }
+        return (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm text-ink/60">{products.length} produk, {products.filter((p) => p.active).length} tampil di toko</p>
+              <button type="button" onClick={() => setEditing("new")} className={btnUtama}>+ Produk</button>
+            </div>
+            {products.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-300 bg-white py-12 text-center text-sm text-ink/55">Belum ada produk. Tekan "+ Produk" untuk menambah yang pertama.</p>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table className="w-full min-w-[720px] text-left text-sm">
+                  <thead className="border-b border-slate-200 text-xs uppercase tracking-wide text-ink/45">
+                    <tr><th className="min-w-[280px] px-3 py-2">Produk</th><th className="px-3 py-2">Harga</th><th className="px-3 py-2">Berat</th><th className="px-3 py-2">Stok</th><th className="px-3 py-2">Status</th><th className="px-3 py-2"></th></tr>
+                  </thead>
+                  <tbody>
+                    {products.map((p) => (
+                      <tr key={p.id} className="border-b border-slate-100 last:border-0">
+                        <td className="px-3 py-2">
+                          <div className="flex items-center gap-3">
+                            <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50">{p.images[0] && <img src={p.images[0]} alt="" className="h-full w-full object-cover" />}</div>
+                            <div className="min-w-0">
+                              <p className="font-semibold text-ink">{p.name}</p>
+                              <p className="text-xs text-ink/45">{p.variantGroups.length ? p.variantGroups.map((g) => g.name + ": " + g.options.join(", ")).join(" · ") : "Tanpa varian"}</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 font-semibold">{rupiahToko(p.price)}{p.strikePrice > p.price && <span className="ml-1.5 text-xs font-normal text-ink/40 line-through">{rupiahToko(p.strikePrice)}</span>}</td>
+                        <td className="whitespace-nowrap px-3 py-2 text-ink/70">{p.weightGrams} g</td>
+                        <td className={"whitespace-nowrap px-3 py-2 font-semibold " + (p.stock <= 0 ? "text-orange" : p.stock <= 5 ? "text-orange" : "text-ink")}>{p.stock <= 0 ? "Habis" : p.stock}</td>
+                        <td className="whitespace-nowrap px-3 py-2"><span className={"rounded-full px-2 py-0.5 text-[11px] font-bold " + (p.active ? "bg-brand-50 text-brand-700" : "bg-slate-200 text-ink/55")}>{p.active ? "Tampil" : "Disembunyikan"}</span></td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right">
+                          <button type="button" onClick={() => setEditing(p.id)} className="font-semibold text-brand hover:underline">Ubah</button>
+                          <button type="button" disabled={busyId === p.id} onClick={() => hapus(p)} className="ml-3 font-semibold text-orange hover:underline disabled:opacity-50">Hapus</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      function TokoBanner({ slug, banners, products, onSave }) {
+        const [list, setList] = useState(() => clone(banners));
+        const [uploading, setUploading] = useState(false);
+        const [saving, setSaving] = useState(false);
+        const [msg, setMsg] = useState(null);
+        const serverKey = JSON.stringify(banners);
+        useEffect(() => { setList(clone(banners)); }, [serverKey]);
+        const dirty = JSON.stringify(list) !== serverKey;
+        const ubah = (i, patch) => { setMsg(null); setList(list.map((b, j) => (j === i ? Object.assign({}, b, patch) : b))); };
+        async function tambah(e) {
+          const file = e.target.files && e.target.files[0];
+          e.target.value = "";
+          if (!file) return;
+          if (list.length >= 8) { setMsg({ ok: false, text: "Maksimal 8 banner." }); return; }
+          setMsg(null); setUploading(true);
+          const res = await uploadStoreImage(file, 1600);
+          setUploading(false);
+          if (!res.ok) { setMsg({ ok: false, text: res.error }); return; }
+          setList(list.concat({ image: res.url, alt: "", link: "" }));
+        }
+        const pindah = (i, d) => {
+          const arr = list.slice(); const j = i + d;
+          if (j < 0 || j >= arr.length) return;
+          const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+          setMsg(null); setList(arr);
+        };
+        async function simpan() {
+          if (list.some((x) => (x.alt || "").length > 120)) { setMsg({ ok: false, text: "Keterangan banner maksimal 120 huruf." }); return; }
+          setSaving(true); setMsg(null);
+          const res = await onSave({ banners: list });
+          setSaving(false);
+          setMsg(res.ok ? { ok: true, text: "Banner tersimpan dan tayang." } : { ok: false, text: res.error });
+        }
+        const linkProduk = (id) => "#/event/" + slug + "/produk/" + id;
+        return (
+          <div className="space-y-3">
+            <p className="text-sm text-ink/60">Banner tampil sebagai slider di bagian atas halaman toko dan berganti sendiri tiap 5 detik. Ukuran yang disarankan 1600 × 640 piksel (5:2).</p>
+            {list.length === 0 && <p className="rounded-xl border border-dashed border-slate-300 bg-white py-10 text-center text-sm text-ink/55">Belum ada banner. Tanpa banner, halaman toko menampilkan poster event.</p>}
+            {list.map((b, i) => {
+              const jenis = !b.link ? "none" : b.link.indexOf("#/event/" + slug + "/produk/") === 0 ? "produk" : "url";
+              return (
+                <div key={b.image} className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row">
+                  <img src={b.image} alt="" className="aspect-[5/2] w-full rounded-lg object-cover sm:w-64" />
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <input className={inputCls} value={b.alt} placeholder="Keterangan singkat (untuk pembaca layar)" aria-label="Keterangan banner" onChange={(e) => ubah(i, { alt: e.target.value })} />
+                    <div className="flex flex-wrap gap-2">
+                      <select className={inputCls + " max-w-[200px]"} value={jenis} aria-label="Tujuan banner"
+                        onChange={(e) => ubah(i, { link: e.target.value === "none" ? "" : e.target.value === "produk" ? (products[0] ? linkProduk(products[0].id) : "") : "https://" })}>
+                        <option value="none">Tanpa tautan</option>
+                        <option value="produk" disabled={!products.length}>Buka produk</option>
+                        <option value="url">Buka alamat web</option>
+                      </select>
+                      {jenis === "produk" && (
+                        <select className={inputCls + " min-w-[200px] flex-1"} value={b.link} aria-label="Produk tujuan" onChange={(e) => ubah(i, { link: e.target.value })}>
+                          {products.map((p) => <option key={p.id} value={linkProduk(p.id)}>{p.name}</option>)}
+                        </select>
+                      )}
+                      {jenis === "url" && <input className={inputCls + " min-w-[200px] flex-1"} value={b.link} placeholder="https://…" aria-label="Alamat web tujuan" onChange={(e) => ubah(i, { link: e.target.value })} />}
+                    </div>
+                    <div className="flex items-center gap-3 text-sm font-semibold text-ink/55">
+                      <button type="button" disabled={i === 0} onClick={() => pindah(i, -1)} className="hover:text-ink disabled:opacity-30">Naik</button>
+                      <button type="button" disabled={i === list.length - 1} onClick={() => pindah(i, 1)} className="hover:text-ink disabled:opacity-30">Turun</button>
+                      <button type="button" onClick={() => { setMsg(null); setList(list.filter((_, j) => j !== i)); }} className="text-orange hover:underline">Hapus</button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+            <div className="flex flex-wrap items-center gap-2">
+              <label className={btnBiasa + " cursor-pointer"}>
+                {uploading ? "Mengunggah…" : "+ Banner"}
+                <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={tambah} disabled={uploading} />
+              </label>
+              <button type="button" onClick={simpan} disabled={!dirty || saving || uploading} className={btnUtama}>{saving ? "Menyimpan…" : "Simpan banner"}</button>
+              {dirty && !saving && <span className="text-xs font-semibold text-orange">Ada perubahan yang belum disimpan</span>}
+              {msg && <span className={"text-xs font-semibold " + (msg.ok ? "text-brand-700" : "text-orange")}>{msg.text}</span>}
+            </div>
+          </div>
+        );
+      }
+
+      function TokoPengaturan({ store, event, onSave }) {
+        const awal = () => ({
+          enabled: store.enabled, headline: store.headline, notice: store.notice, preorderFrom: store.preorderFrom, preorderNote: store.preorderNote,
+          bankName: store.bankName, accountNumber: store.accountNumber, accountHolder: store.accountHolder,
+          qris: store.qris, qrisEnabled: store.qrisEnabled, infakEnabled: store.infakEnabled, infakLabel: store.infakLabel,
+        });
+        const [s, setS] = useState(awal);
+        const [saving, setSaving] = useState(false);
+        const [msg, setMsg] = useState(null);
+        const serverKey = JSON.stringify(awal());
+        useEffect(() => { setS(awal()); }, [serverKey]);
+        const dirty = JSON.stringify(s) !== serverKey;
+        const set = (k, v) => { setMsg(null); setS((x) => Object.assign({}, x, { [k]: v })); };
+        async function simpan(e) {
+          e.preventDefault();
+          if (s.qris && !qrisValid(s.qris)) { setMsg({ ok: false, text: "Payload QRIS tidak valid. Salin ulang dari hasil scan QRIS." }); return; }
+          if ((s.headline || "").length > 120) { setMsg({ ok: false, text: "Kalimat di bawah judul toko maksimal 120 huruf." }); return; }
+          if ((s.notice || "").length > 300) { setMsg({ ok: false, text: "Pengumuman maksimal 300 huruf." }); return; }
+          setSaving(true); setMsg(null);
+          const res = await onSave(s);
+          setSaving(false);
+          setMsg(res.ok ? { ok: true, text: "Pengaturan tersimpan dan berlaku." } : { ok: false, text: res.error });
+        }
+        const kartu = "space-y-4 rounded-xl border border-slate-200 bg-white p-5";
+        return (
+          <form onSubmit={simpan} className="space-y-4">
+            <div className={kartu}>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h3 className="font-bold text-ink">Tampilan dan masa jualan</h3>
+                <Toggle label="Toko aktif" checked={s.enabled} onChange={(v) => set("enabled", v)} />
+              </div>
+              {!s.enabled && <p className="rounded-lg bg-orange/10 px-3 py-2 text-xs text-orange">Toko nonaktif: halaman event kembali menjadi halaman event biasa dan pesanan baru ditolak.</p>}
+              <Text label="Kalimat di bawah judul toko" value={s.headline} onChange={(v) => set("headline", v)} placeholder="mis. Komik dan merchandise Yakesma di IBF, 9–13 Desember 2026" />
+              <Text label="Pengumuman (opsional)" value={s.notice} onChange={(v) => set("notice", v)} placeholder="mis. Promo IBF: harga khusus selama pameran" hint="Tampil sebagai pita kuning di bawah banner." />
+              <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-ink/65">
+                Toko buka {formatTanggal(event.date)} dan tutup {formatTanggal(event.dateEnd || event.date)}. Tanggal ini mengikuti tanggal mulai dan selesai event, ubah di menu Event.
+              </p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Text type="date" label="Mulai pre-order" value={s.preorderFrom} onChange={(v) => set("preorderFrom", v)} hint="Sejak tanggal ini produk berlabel Pre-order. Kosongkan bila tidak ada." />
+                <Text label="Catatan pre-order" value={s.preorderNote} onChange={(v) => set("preorderNote", v)} placeholder="mis. Pesanan pre-order dikirim mulai 21 Desember 2026" />
+              </div>
+              <div className="flex flex-wrap items-center gap-4">
+                <Toggle label="Tawarkan infak tambahan di keranjang" checked={s.infakEnabled} onChange={(v) => set("infakEnabled", v)} />
+              </div>
+              {s.infakEnabled && <Text label="Judul infak" value={s.infakLabel} onChange={(v) => set("infakLabel", v)} />}
+            </div>
+
+            <div className={kartu}>
+              <div>
+                <h3 className="font-bold text-ink">Pembayaran khusus toko</h3>
+                <p className="mt-0.5 text-xs text-ink/55">Hanya dipakai pesanan toko ini. Pendaftaran event lain tetap memakai QRIS dan rekening di menu Pengaturan.</p>
+              </div>
+              <Toggle label="Aktifkan pembayaran QRIS toko" checked={!!s.qris && s.qrisEnabled !== false} onChange={(v) => set("qrisEnabled", v)} />
+              <Area label="Payload QRIS" value={s.qris} onChange={(v) => set("qris", v.replace(/[\r\n\t]+/g, ""))} rows={3} hint="Teks hasil scan gambar QRIS statis (diawali 000201). Total pesanan ditambah kode unik agar mudah dicocokkan dengan mutasi." />
+              {s.qris ? (
+                qrisValid(s.qris)
+                  ? <p className="text-xs font-semibold text-brand-700">QRIS valid, a.n. {qrisInfo(s.qris).merchant}{qrisInfo(s.qris).nmid ? " · NMID " + qrisInfo(s.qris).nmid : ""}</p>
+                  : <p className="text-xs font-semibold text-orange">Payload QRIS belum valid (CRC tidak cocok).</p>
+              ) : null}
+              <div className="grid gap-4 sm:grid-cols-3">
+                <Text label="Nama bank" value={s.bankName} onChange={(v) => set("bankName", v)} placeholder="mis. Bank Syariah Indonesia (BSI)" />
+                <Text label="Nomor rekening" value={s.accountNumber} onChange={(v) => set("accountNumber", v)} />
+                <Text label="Atas nama" value={s.accountHolder} onChange={(v) => set("accountHolder", v)} />
+              </div>
+              <p className="text-xs text-ink/45">Rekening ditampilkan ke pembeli hanya bila QRIS toko belum diisi atau dimatikan.</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="submit" disabled={!dirty || saving} className={btnUtama}>{saving ? "Menyimpan…" : "Simpan pengaturan"}</button>
+              {dirty && !saving && <span className="text-xs font-semibold text-orange">Ada perubahan yang belum disimpan</span>}
+              {msg && <span className={"text-xs font-semibold " + (msg.ok ? "text-brand-700" : "text-orange")}>{msg.text}</span>}
+            </div>
+          </form>
+        );
+      }
+
+      function TokoPanel({ events, onShowOrders }) {
+        // Tidak ada pilihan bawaan selain event yang memang sudah toko: mencegah event berjalan (mis. event lari)
+        // tidak sengaja dijadikan toko, yang akan menutup form pendaftarannya.
+        const tokoAwal = (events.find((e) => e.store) || {}).slug || "";
+        const [slug, setSlug] = useState(tokoAwal);
+        const [state, setState] = useState({ status: "loading" });
+        const [sub, setSub] = useState("produk");
+        const [creating, setCreating] = useState(false);
+        const event = events.find((e) => e.slug === slug) || null;
+
+        async function load(diam) {
+          if (!slug) { setState({ status: "ready", data: { store: null, products: [] } }); return; }
+          if (!diam) setState({ status: "loading" });
+          const res = await tokoFetch("/api/admin/store/" + slug);
+          setState(res.ok ? { status: "ready", data: res.data } : { status: "error", error: res.error });
+        }
+        useEffect(() => { load(); }, [slug]);
+
+        async function simpanPengaturan(patch) {
+          const cur = state.data.store;
+          const body = Object.assign({
+            enabled: cur.enabled, headline: cur.headline, notice: cur.notice, banners: cur.banners, preorderFrom: cur.preorderFrom, preorderNote: cur.preorderNote,
+            bankName: cur.bankName, accountNumber: cur.accountNumber, accountHolder: cur.accountHolder, qris: cur.qris, qrisEnabled: cur.qrisEnabled,
+            infakEnabled: cur.infakEnabled, infakLabel: cur.infakLabel,
+          }, patch);
+          const res = await tokoFetch("/api/admin/store/" + slug, tokoJson("PUT", body));
+          if (res.ok) await load(true);
+          return res;
+        }
+        async function jadikanToko() {
+          if (!confirm("Jadikan \"" + event.title + "\" sebagai toko?\n\nHalaman event ini akan berubah menjadi katalog produk dan form pendaftarannya tidak bisa dipakai lagi. Jangan lakukan ini pada event yang sedang menerima pendaftaran.")) return;
+          setCreating(true);
+          const res = await tokoFetch("/api/admin/store/" + slug, tokoJson("PUT", { enabled: true }));
+          setCreating(false);
+          if (!res.ok) { alert(res.error); return; }
+          load();
+        }
+
+        const data = state.status === "ready" ? state.data : null;
+        const fase = data && data.phase ? FASE_TOKO[data.phase] : null;
+        const counts = (data && data.orderCounts) || {};
+        return (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="min-w-[240px] flex-1">
+                <Label>Event</Label>
+                <select className={inputCls + " max-w-md"} value={slug} onChange={(e) => { setSub("produk"); setSlug(e.target.value); }}>
+                  <option value="">Pilih event…</option>
+                  {events.map((e) => <option key={e.slug} value={e.slug}>{e.title}{e.store ? " (toko)" : ""}</option>)}
+                </select>
+              </div>
+              {data && data.store && (
+                <a href={"../#/event/" + slug} target="_blank" rel="noopener" className={btnBiasa}>Buka halaman toko</a>
+              )}
+            </div>
+
+            {state.status === "loading" && <p className="py-10 text-center text-sm text-ink/45">Memuat…</p>}
+            {state.status === "error" && (
+              <div className="rounded-xl border border-orange/30 bg-orange/5 p-4 text-sm">
+                <p className="font-semibold text-ink">{state.error}</p>
+                <button type="button" onClick={() => load()} className="mt-2 font-semibold text-brand hover:underline">Coba lagi</button>
+              </div>
+            )}
+
+            {data && !data.store && (
+              <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm">
+                <p className="font-bold text-ink">{event ? "\"" + event.title + "\" belum menjadi toko" : "Pilih event yang akan dijadikan toko"}</p>
+                <p className="mt-1 text-ink/65">
+                  Event yang dijadikan toko tampil sebagai katalog produk dengan keranjang, ongkir POS per berat, serta rekening dan QRIS sendiri.
+                  Form pendaftaran event itu tidak dipakai lagi. Buat dulu event-nya di menu Event (judul, poster, tanggal mulai dan selesai), lalu jadikan toko di sini.
+                </p>
+                {event && <button type="button" onClick={jadikanToko} disabled={creating} className={btnUtama + " mt-4"}>{creating ? "Membuat…" : "Jadikan toko"}</button>}
+              </div>
+            )}
+
+            {data && data.store && event && (
+              <React.Fragment>
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+                  {!data.store.enabled
+                    ? <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-bold text-ink/60">Nonaktif</span>
+                    : fase && <span className={"rounded-full px-2.5 py-0.5 text-xs font-bold " + fase.cls}>{fase.text}</span>}
+                  <span className="text-ink/65">Menunggu bayar <b className="text-ink">{counts.pending_transfer || 0}</b></span>
+                  <span className="text-ink/65">Lunas <b className="text-ink">{counts.paid || 0}</b></span>
+                  <span className="text-ink/65">Batal <b className="text-ink">{counts.cancelled || 0}</b></span>
+                  <button type="button" onClick={() => onShowOrders(slug)} className="ml-auto font-semibold text-brand hover:underline">Lihat pesanan</button>
+                </div>
+                {data.store.enabled && !data.store.qris && !data.store.accountNumber && (
+                  <p className="rounded-xl bg-orange/10 px-4 py-2.5 text-sm font-semibold text-orange">QRIS dan rekening toko belum diisi. Pembeli belum bisa membayar; isi di bagian Pengaturan toko.</p>
+                )}
+                <div className="flex gap-1 border-b border-slate-200">
+                  {[["produk", "Produk"], ["banner", "Banner"], ["pengaturan", "Pengaturan toko"]].map(([k, lbl]) => (
+                    <button key={k} type="button" onClick={() => setSub(k)}
+                      className={"-mb-px border-b-2 px-3 py-2 text-sm font-semibold transition " + (sub === k ? "border-brand text-brand-dark" : "border-transparent text-ink/50 hover:text-ink")}>{lbl}</button>
+                  ))}
+                </div>
+                {sub === "produk" && <TokoProduk slug={slug} products={data.products} reload={() => load(true)} />}
+                {sub === "banner" && <TokoBanner slug={slug} banners={data.store.banners} products={data.products.filter((p) => p.active)} onSave={simpanPengaturan} />}
+                {sub === "pengaturan" && <TokoPengaturan store={data.store} event={event} onSave={simpanPengaturan} />}
+              </React.Fragment>
+            )}
+          </div>
+        );
+      }
+
       function AdminLogin({ onLoggedIn, idleLoggedOut }) {
         const [password, setPassword] = useState("");
         const [error, setError] = useState("");
@@ -2979,6 +3680,7 @@
         const [saveErrorStatus, setSaveErrorStatus] = useState(null);
         const [tab, setTab] = useState("event");
         const [regAffiliate, setRegAffiliate] = useState(""); // filter awal tab Pendaftaran dari tombol "Lihat pendaftar" affiliate
+        const [regEvent, setRegEvent] = useState(""); // filter event awal tab Pendaftaran dari tombol "Lihat pesanan" di tab Toko
         const [editing, setEditing] = useState(null); // index | "new" | null
 
         const latestDataRef = useRef(null);
@@ -3086,7 +3788,10 @@
           setEditing(null);
         }
 
-        const tabs = [["event", "Event"], ["pendaftaran", "Pendaftaran"], ["affiliate", "Affiliate"], ["hasil-lari", "Hasil Lari"], ["pengaturan", "Pengaturan"], ["pratinjau", "Pratinjau"]];
+        // Tab bertabel (banyak kolom) memakai lebar layar; tab formulir tetap sempit supaya enak dibaca.
+        const TAB_LEBAR = ["pendaftaran", "hasil-lari", "pratinjau"];
+        const shellW = editing == null && TAB_LEBAR.includes(tab) ? "max-w-[1440px]" : editing == null && tab === "toko" ? "max-w-5xl" : "max-w-4xl";
+        const tabs = [["event", "Event"], ["pendaftaran", "Pendaftaran"], ["toko", "Toko"], ["affiliate", "Affiliate"], ["hasil-lari", "Hasil Lari"], ["pengaturan", "Pengaturan"], ["pratinjau", "Pratinjau"]];
         const badge = {
           idle: { text: "Tersinkron", cls: "text-ink/35" },
           pending: { text: "Menunggu disimpan…", cls: "text-ink/40" },
@@ -3097,9 +3802,10 @@
 
         return (
           <div className="min-h-screen">
+            <TanyaHost />
             {/* Top bar */}
             <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/90 backdrop-blur">
-              <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-3">
+              <div className="mx-auto flex max-w-[1440px] items-center justify-between px-4 py-3">
                 <div className="flex items-center gap-2">
                   <img src="../yakesma-mark.png" alt="" className="h-7" />
                   <span className="font-extrabold text-brand-dark">Admin</span>
@@ -3121,16 +3827,16 @@
                 </div>
               </div>
               {!editing && (
-                <div className="mx-auto flex max-w-4xl gap-1 overflow-x-auto px-4">
+                <div className="mx-auto flex max-w-[1440px] gap-1 overflow-x-auto px-4">
                   {tabs.map(([k, lbl]) => (
-                    <button key={k} onClick={() => { if (k === "pendaftaran") setRegAffiliate(""); setTab(k); }} className={"shrink-0 border-b-2 px-3 py-2 text-sm font-semibold transition " + (tab === k ? "border-brand text-brand-dark" : "border-transparent text-ink/50 hover:text-ink")}>{lbl}</button>
+                    <button key={k} onClick={() => { if (k === "pendaftaran") { setRegAffiliate(""); setRegEvent(""); } setTab(k); }} className={"shrink-0 border-b-2 px-3 py-2 text-sm font-semibold transition " + (tab === k ? "border-brand text-brand-dark" : "border-transparent text-ink/50 hover:text-ink")}>{lbl}</button>
                   ))}
                 </div>
               )}
             </header>
 
             {recovery && (
-              <div className="mx-auto mt-3 max-w-4xl px-4">
+              <div className={"mx-auto mt-3 px-4 " + shellW}>
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/40 bg-gold/10 px-4 py-2.5 text-sm">
                   <span className="text-ink/80">Ditemukan perubahan yang belum sempat tersimpan dari sesi sebelumnya.</span>
                   <div className="flex gap-2">
@@ -3141,7 +3847,7 @@
               </div>
             )}
 
-            <main className="mx-auto max-w-4xl px-4 py-6">
+            <main className={"mx-auto px-4 py-6 " + shellW}>
               {editing != null ? (
                 <EventEditor
                   initial={editing === "new" ? emptyEvent() : data.events[editing]}
@@ -3153,7 +3859,9 @@
               ) : tab === "event" ? (
                 <EventList data={data} setData={setData} onEdit={(i) => setEditing(i)} onNew={() => setEditing("new")} />
               ) : tab === "pendaftaran" ? (
-                <PendaftaranPanel key={regAffiliate} initialAffiliate={regAffiliate} events={data.events} />
+                <PendaftaranPanel key={regAffiliate + "|" + regEvent} initialAffiliate={regAffiliate} initialEvent={regEvent} events={data.events} />
+              ) : tab === "toko" ? (
+                <TokoPanel events={data.events} onShowOrders={(slug) => { setRegAffiliate(""); setRegEvent(slug); setTab("pendaftaran"); }} />
               ) : tab === "affiliate" ? (
                 <AffiliatePanel events={data.events} onShowRegistrations={(code) => { setRegAffiliate(code); setTab("pendaftaran"); }} />
               ) : tab === "hasil-lari" ? (
