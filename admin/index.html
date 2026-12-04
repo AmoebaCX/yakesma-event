@@ -126,7 +126,7 @@
           excerpt: "", about: [""], benefits: [""], featured: false,
           requiresShipping: false,
           donationEnabled: false, donationLabel: "", donationTitle: "", preLaunch: false, followProofRequired: false,
-          runSubmission: false, runMinKm: 5, submissionEnd: "", certificateTemplate: "", certificateLayout: null, certificateTemplateAlt: "", certificateLayoutAlt: null,
+          runSubmission: false, runMinKm: 5, submissionStart: "", submissionEnd: "", certificateTemplate: "", certificateLayout: null, certificateTemplateAlt: "", certificateLayoutAlt: null,
           packages: [],
         };
       }
@@ -172,11 +172,11 @@
       function Label({ children }) { return <label className="mb-1 block text-sm font-semibold text-ink/80">{children}</label>; }
       const inputCls = "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none transition focus:border-brand focus:ring-2 focus:ring-brand/20";
 
-      function Text({ label, value, onChange, placeholder, type, hint }) {
+      function Text({ label, value, onChange, placeholder, type, hint, min }) {
         return (
           <div>
             <Label>{label}</Label>
-            <input type={type || "text"} className={inputCls} value={value == null ? "" : value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
+            <input type={type || "text"} className={inputCls} value={value == null ? "" : value} placeholder={placeholder} min={min || undefined} onChange={(e) => onChange(e.target.value)} />
             {hint && <p className="mt-1 text-xs text-ink/45">{hint}</p>}
           </div>
         );
@@ -863,13 +863,28 @@
               </div>
               {ev.runSubmission && (
                 <div className="sm:col-span-2 grid grid-cols-2 gap-3 rounded-xl border border-brand-100 bg-brand-50/40 p-3">
-                  <Num label="Jarak minimal (km)" value={ev.runMinKm == null ? 5 : ev.runMinKm} onChange={(v) => set("runMinKm", v)} min={1}
-                    hint="Satu kali lari (single run)." />
-                  <Text label="Batas setor bukti lari (opsional)" type="date" value={ev.submissionEnd || ""} onChange={(v) => set("submissionEnd", v)}
-                    hint="Kosongkan = sama dengan tanggal selesai pelaksanaan." />
+                  <div className="col-span-2 sm:col-span-1">
+                    <Num label="Jarak minimal (km)" value={ev.runMinKm == null ? 5 : ev.runMinKm} onChange={(v) => set("runMinKm", v)} min={1}
+                      hint="Satu kali lari (single run)." />
+                  </div>
+                  <div className="hidden sm:block" />
+                  <Text label="Setor bukti dibuka mulai (opsional)" type="date" value={ev.submissionStart || ""} onChange={(v) => set("submissionStart", v)}
+                    hint="Kosongkan = dibuka pada tanggal mulai. Isi bila peserta virtual lari & setor sebelum hari H." />
+                  <div>
+                    <Text label="Batas setor bukti lari (opsional)" type="date" value={ev.submissionEnd || ""} onChange={(v) => set("submissionEnd", v)}
+                      min={ev.submissionStart || ev.date || ""}
+                      hint="Kosongkan = sama dengan tanggal selesai pelaksanaan." />
+                    {ev.submissionEnd && (ev.submissionStart || ev.date) && ev.submissionEnd < (ev.submissionStart || ev.date) && (
+                      <p className="mt-1 text-xs font-semibold text-orange">
+                        {ev.submissionStart
+                          ? "Tidak bisa disimpan: batas setor sebelum tanggal setor dibuka (" + ev.submissionStart + ")."
+                          : "Batas setor sebelum tanggal mulai (" + ev.date + "): isi juga \"Setor bukti dibuka mulai\" supaya bisa disimpan."}
+                      </p>
+                    )}
+                  </div>
                   <p className="col-span-2 text-xs text-ink/55">
-                    Peserta dengan tiket Lunas/Gratis bisa setor dari tanggal mulai pelaksanaan sampai batas setor, lewat menu
-                    "Setor Lari" di situs. Hasil langsung masuk peringkat; periksa & tolak yang tidak valid di tab Hasil Lari.
+                    Peserta dengan tiket Lunas/Gratis bisa setor sejak setor dibuka (bawaan: tanggal mulai pelaksanaan) sampai batas setor, lewat menu
+                    "Setor Lari" di situs. Tanggal lari yang diterima juga dihitung dari tanggal setor dibuka. Hasil langsung masuk peringkat; periksa & tolak yang tidak valid di tab Hasil Lari.
                   </p>
                   <CertificateSettings template={ev.certificateTemplate || ""} layout={ev.certificateLayout || null}
                     onChange={(url, layout) => setEv((p) => ({ ...p, certificateTemplate: url, certificateLayout: layout }))} />
@@ -3810,6 +3825,9 @@
                   <img src="../yakesma-mark.png" alt="" className="h-7" />
                   <span className="font-extrabold text-brand-dark">Admin</span>
                   <span className={"ml-2 text-xs transition " + badge.cls}>{badge.text}</span>
+                  {saveState === "error" && saveErrorMsg && (
+                    <span className="ml-1 max-w-[28rem] truncate text-xs text-orange" title={saveErrorMsg}>{saveErrorMsg}</span>
+                  )}
                   {saveState === "error" && (
                     <button
                       onClick={saveErrorStatus === 409 ? () => location.reload() : retrySave}

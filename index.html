@@ -3681,8 +3681,10 @@
       function runSubmissionState(event) {
         if (!event || !event.runSubmission) return null;
         const today = todayIsoWIB();
-        const closes = event.submissionEnd || event.dateEnd || event.date;
-        return today < event.date ? "before" : today > closes ? "closed" : "open";
+        const opens = event.submissionStart || event.date;
+        const periodEnd = event.dateEnd || event.date;
+        const closes = event.submissionEnd || (periodEnd > opens ? periodEnd : opens);
+        return today < opens ? "before" : today > closes ? "closed" : "open";
       }
       function formatDurasi(sec) {
         const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -3984,7 +3986,9 @@
       function RunEventCta({ event }) {
         const state = runSubmissionState(event);
         if (!state) return null;
-        const closes = event.submissionEnd || event.dateEnd || event.date;
+        const opens = event.submissionStart || event.date;
+        const periodEnd = event.dateEnd || event.date;
+        const closes = event.submissionEnd || (periodEnd > opens ? periodEnd : opens);
         return (
           <div className="rounded-2xl border border-brand-100 bg-white p-5 shadow-sm">
             <div className="flex items-start gap-3">
@@ -3993,7 +3997,7 @@
                 <p className="font-extrabold text-brand-dark">{state === "closed" ? "Hasil Lari & Sertifikat" : "Setor Bukti Lari"}</p>
                 <p className="mt-1 text-sm text-ink/60">
                   {state === "before"
-                    ? "Setor hasil lari dibuka mulai " + formatTanggalPendek(event.date) + ". Setelah setor, Anda bisa melihat peringkat dan mengunduh e-sertifikat."
+                    ? "Setor hasil lari dibuka mulai " + formatTanggalPendek(opens) + ". Setelah setor, Anda bisa melihat peringkat dan mengunduh e-sertifikat."
                     : state === "open"
                       ? "Sudah lari? Setor screenshot hasil lari Anda sampai " + formatTanggalPendek(closes) + ", lalu lihat peringkat dan unduh e-sertifikat."
                       : "Periode setor sudah berakhir. Peserta yang sudah setor tetap bisa melihat peringkat dan mengunduh e-sertifikat."}
