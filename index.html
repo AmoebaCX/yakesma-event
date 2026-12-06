@@ -493,6 +493,9 @@
       applyContent(readCachedContent());
 
       const getEvent = (slug) => EVENTS.find((e) => e.slug === slug);
+      /** Event yang tampil di daftar publik. Event "disembunyikan" di admin tetap ada di EVENTS supaya tiket,
+       *  Setor Lari, sertifikat, dan halaman bayar peserta lamanya tetap jalan. */
+      const listedEvents = () => EVENTS.filter((e) => !e.hidden);
       /** "Terisi" = peserta terkonfirmasi otomatis (Lunas + Gratis, dari API) + angka manual dari admin. */
       const registeredCount = (e) => (Number(e.registered) || 0) + (Number(e.confirmedCount) || 0);
 
@@ -2884,10 +2887,11 @@
       }
 
       function Home() {
-        const upcoming = [...EVENTS].sort(compareEventsForList);
+        const listed = listedEvents();
+        const upcoming = [...listed].sort(compareEventsForList);
         const terbaru = upcoming.slice(0, 6);
-        const totalPeserta = EVENTS.reduce((s, e) => s + registeredCount(e), 0);
-        const eventAktifCount = EVENTS.filter((e) => !isEventFinished(e)).length;
+        const totalPeserta = listed.reduce((s, e) => s + registeredCount(e), 0);
+        const eventAktifCount = listed.filter((e) => !isEventFinished(e)).length;
         return (
           <Container className="space-y-10">
             <section className="animate-in relative overflow-hidden rounded-3xl p-6 text-white shadow-lg shadow-brand/15 sm:p-9" style={{ backgroundImage: `linear-gradient(135deg,${SITE.colors.green},${SITE.colors.dark})` }}>
@@ -2935,7 +2939,7 @@
               <h1 className="text-2xl font-extrabold text-brand-dark sm:text-3xl">Semua Event</h1>
               <p className="mt-1 text-sm text-ink/60">Temukan program kebaikan yang tepat untuk Anda dan keluarga.</p>
             </header>
-            <EventBrowser key={initial || "semua"} events={EVENTS} initialCategory={initial} />
+            <EventBrowser key={initial || "semua"} events={listedEvents()} initialCategory={initial} />
           </Container>
         );
       }
@@ -5764,8 +5768,10 @@
         else if (route.path === "/event") { page = <EventList kategori={route.params.get("kategori")} />; title = "Event"; }
         else if (seg[0] === "event" && seg[1]) {
           const ev = getEvent(seg[1]);
+          // Event yang disembunyikan admin: halaman event, pendaftaran, dan toko tidak bisa dibuka publik.
+          if (ev && ev.hidden) { page = <NotFound />; title = "Event tidak ditemukan"; }
           // Event toko: katalog, halaman produk, dan keranjang menggantikan halaman detail + form pendaftaran.
-          if (ev && ev.store && seg[2] === "produk" && seg[3]) { page = <ProductPage slug={seg[1]} productId={decodeURIComponent(seg[3])} />; title = ev.title; }
+          else if (ev && ev.store && seg[2] === "produk" && seg[3]) { page = <ProductPage slug={seg[1]} productId={decodeURIComponent(seg[3])} />; title = ev.title; }
           else if (ev && ev.store && seg[2] === "keranjang") { page = <CartPage slug={seg[1]} />; title = "Keranjang · " + ev.title; }
           else if (ev && ev.store) { page = <StorePage slug={seg[1]} />; title = ev.title; }
           else { page = <EventDetail slug={seg[1]} paket={route.params.get("paket")} />; title = ev ? ev.title : "Event tidak ditemukan"; }
