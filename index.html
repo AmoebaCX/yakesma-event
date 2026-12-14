@@ -2883,7 +2883,7 @@
         const ICONS = { home: IconHome, calendar: IconCalendar, ticket: IconTicket, user: IconUser, medal: IconMedal };
         // Menu "Setor Lari" hanya muncul selama ada event yang mengaktifkan setor bukti lari di admin.
         const items = EVENTS.some((e) => e.runSubmission)
-          ? NAV.slice(0, 3).concat({ href: "/setor-lari", label: "Setor Lari", icon: "medal" }, NAV.slice(3))
+          ? NAV.slice(0, 3).concat({ href: "/setor-lari", label: "Finisher Submission", icon: "medal" }, NAV.slice(3))
           : NAV;
         return (
           <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-black/5 bg-white/95 backdrop-blur-md">
@@ -3365,7 +3365,7 @@
                           {runState && runState !== "before" && (
                             <button type="button" onClick={() => { saveRunAccess({ ticketCode: r.code, email: r.email }); navigate("/setor-lari"); }}
                               className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white transition hover:bg-brand-600">
-                              <IconMedal className="size-5" />{runState === "open" ? "Setor Bukti Lari" : "Hasil & Sertifikat"}
+                              <IconMedal className="size-5" />{runState === "open" ? "Finisher Submission" : "Hasil & Sertifikat"}
                             </button>
                           )}
                           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-brand-50 pt-3">
@@ -4030,19 +4030,19 @@
             <div className="flex items-start gap-3">
               <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand"><IconMedal className="size-6" /></span>
               <div className="min-w-0">
-                <p className="font-extrabold text-brand-dark">{state === "closed" ? "Hasil Lari & Sertifikat" : "Setor Bukti Lari"}</p>
+                <p className="font-extrabold text-brand-dark">{state === "closed" ? "Hasil Lari & Sertifikat" : "Finisher Submission"}</p>
                 <p className="mt-1 text-sm text-ink/60">
                   {state === "before"
-                    ? "Setor hasil lari dibuka mulai " + formatTanggalPendek(opens) + ". Setelah setor, Anda bisa melihat peringkat dan mengunduh e-sertifikat."
+                    ? "Finisher Submission dibuka mulai " + formatTanggalPendek(opens) + ". Setelah mengirim, Anda bisa melihat peringkat dan mengunduh e-sertifikat."
                     : state === "open"
-                      ? "Sudah lari? Setor screenshot hasil lari Anda sampai " + formatTanggalPendek(closes) + ", lalu lihat peringkat dan unduh e-sertifikat."
-                      : "Periode setor sudah berakhir. Peserta yang sudah setor tetap bisa melihat peringkat dan mengunduh e-sertifikat."}
+                      ? "Sudah lari? Kirim screenshot hasil lari Anda sampai " + formatTanggalPendek(closes) + ", lalu lihat peringkat dan unduh e-sertifikat."
+                      : "Periode Finisher Submission sudah berakhir. Peserta yang sudah mengirim tetap bisa melihat peringkat dan mengunduh e-sertifikat."}
                 </p>
               </div>
             </div>
             {state !== "before" && (
               <Link to="/setor-lari" className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-600">
-                <IconMedal className="size-5" />{state === "open" ? "Setor Bukti Lari" : "Lihat Hasil & Sertifikat"}
+                <IconMedal className="size-5" />{state === "open" ? "Finisher Submission" : "Lihat Hasil & Sertifikat"}
               </Link>
             )}
           </div>
@@ -4054,8 +4054,8 @@
         return (
           <section className="animate-in relative overflow-hidden rounded-3xl p-6 text-white shadow-lg shadow-brand/15 sm:p-8" style={{ backgroundImage: `linear-gradient(135deg,${SITE.colors.green},${SITE.colors.dark})` }}>
             <span className="absolute -right-6 -top-6 grid size-32 place-items-center rounded-full bg-white/10"><IconMedal className="size-16 text-white/40" /></span>
-            <h1 className="relative text-2xl font-extrabold sm:text-3xl">Setor Bukti Lari</h1>
-            <p className="relative mt-1.5 max-w-md text-sm text-white/85">Setor hasil lari virtual Anda, lihat posisi di papan peringkat, dan unduh e-sertifikat finisher.</p>
+            <h1 className="relative text-2xl font-extrabold sm:text-3xl">Finisher Submission</h1>
+            <p className="relative mt-1.5 max-w-md text-sm text-white/85">Kirim hasil lari virtual Anda, lihat posisi di papan peringkat, dan unduh e-sertifikat finisher.</p>
             <div className="relative mt-5 grid grid-cols-3 gap-2">
               {steps.map(([n, label]) => (
                 <div key={n} className="rounded-xl px-2.5 py-2.5 backdrop-blur" style={{ backgroundColor: "rgba(255,255,255,0.12)" }}>
@@ -4336,7 +4336,7 @@
               </div>
               {accepted ? <span className="shrink-0 rounded-full bg-brand px-2.5 py-1 text-[11px] font-bold text-white">Finisher</span>
                 : rejected ? <span className="shrink-0 rounded-full bg-orange/15 px-2.5 py-1 text-[11px] font-bold text-orange">Ditolak</span>
-                : <span className="shrink-0 rounded-full bg-ink/10 px-2.5 py-1 text-[11px] font-bold text-ink/50">Belum setor</span>}
+                : <span className="shrink-0 rounded-full bg-ink/10 px-2.5 py-1 text-[11px] font-bold text-ink/50">Belum kirim</span>}
             </div>
 
             <div className="space-y-4 p-5">
@@ -4381,7 +4381,7 @@
                     <div className="rounded-xl border border-orange/30 bg-orange/5 p-3.5 text-sm">
                       <p className="font-bold text-orange">Hasil lari ditolak panitia</p>
                       <p className="mt-1 text-ink/70">{submission.rejectReason}</p>
-                      <p className="mt-1.5 text-xs text-ink/50">{win.open ? "Silakan setor ulang dengan data dan screenshot yang benar." : "Periode setor sudah berakhir. Hubungi panitia lewat WhatsApp bila ada pertanyaan."}</p>
+                      <p className="mt-1.5 text-xs text-ink/50">{win.open ? "Silakan kirim ulang dengan data dan screenshot yang benar." : "Periode Finisher Submission sudah berakhir. Hubungi panitia lewat WhatsApp bila ada pertanyaan."}</p>
                     </div>
                   )}
 
@@ -4412,17 +4412,17 @@
                       className={rejected
                         ? "flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-600"
                         : "w-full text-center text-sm font-semibold text-ink/50 hover:text-brand-dark"}>
-                      {rejected ? "Setor Ulang Bukti Lari" : "Ubah hasil lari"}
+                      {rejected ? "Kirim Ulang Finisher Submission" : "Ubah hasil lari"}
                     </button>
                   )}
                 </React.Fragment>
               ) : win.state === "before" ? (
-                <p className="text-sm text-ink/60">Setor bukti lari dibuka mulai <b>{formatTanggalPendek(win.opensOn)}</b>.</p>
+                <p className="text-sm text-ink/60">Finisher Submission dibuka mulai <b>{formatTanggalPendek(win.opensOn)}</b>.</p>
               ) : win.state === "closed" ? (
-                <p className="text-sm text-ink/60">Periode setor bukti lari sudah berakhir pada {formatTanggalPendek(win.closesOn)}.</p>
+                <p className="text-sm text-ink/60">Periode Finisher Submission sudah berakhir pada {formatTanggalPendek(win.closesOn)}.</p>
               ) : (
                 <button type="button" onClick={() => setEditing(true)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-600">
-                  <IconUpload className="size-5" />Setor Bukti Lari
+                  <IconUpload className="size-5" />Kirim Finisher Submission
                 </button>
               )}
             </div>
@@ -4501,10 +4501,10 @@
         }
 
         const banner = win.state === "open"
-          ? { cls: "bg-brand-50 text-brand-dark", text: "Periode setor dibuka sampai " + formatTanggalPendek(win.closesOn) + ". Hasil bisa diubah selama periode masih berlangsung." }
+          ? { cls: "bg-brand-50 text-brand-dark", text: "Finisher Submission dibuka sampai " + formatTanggalPendek(win.closesOn) + ". Hasil bisa diubah selama periode masih berlangsung." }
           : win.state === "before"
-            ? { cls: "bg-gold/15 text-brand-dark", text: "Setor bukti lari dibuka mulai " + formatTanggalPendek(win.opensOn) + "." }
-            : { cls: "bg-ink/5 text-ink/60", text: "Periode setor berakhir pada " + formatTanggalPendek(win.closesOn) + ". Sertifikat tetap bisa diunduh." };
+            ? { cls: "bg-gold/15 text-brand-dark", text: "Finisher Submission dibuka mulai " + formatTanggalPendek(win.opensOn) + "." }
+            : { cls: "bg-ink/5 text-ink/60", text: "Periode Finisher Submission berakhir pada " + formatTanggalPendek(win.closesOn) + ". Sertifikat tetap bisa diunduh." };
 
         return (
           <div className="space-y-4">
@@ -4533,7 +4533,7 @@
                 <p className="mt-3 font-extrabold text-brand-dark">Papan Peringkat</p>
                 <p className="mx-auto mt-1 max-w-xs text-sm text-ink/60">
                   {board && board.stats.finishers > 0
-                    ? board.stats.finishers.toLocaleString("id-ID") + " peserta sudah finish. Setor bukti lari Anda untuk melihat posisi Anda di papan peringkat."
+                    ? board.stats.finishers.toLocaleString("id-ID") + " peserta sudah finish. Kirim Finisher Submission Anda untuk melihat posisi Anda di papan peringkat."
                     : "Papan peringkat terbuka setelah Anda menyetor bukti lari."}
                 </p>
               </section>
@@ -5861,7 +5861,7 @@
         }
         else if (route.path === "/event-saya") { page = <EventSaya />; title = "Event Saya"; }
         else if (route.path === "/akun") { page = <Akun />; title = "Akun"; }
-        else if (route.path === "/setor-lari") { page = <SetorLari />; title = "Setor Lari"; }
+        else if (route.path === "/setor-lari") { page = <SetorLari />; title = "Finisher Submission"; }
         else if (route.path === "/reset-password") { page = <ResetPassword u={route.params.get("u")} x={route.params.get("x")} t={route.params.get("t")} />; title = "Buat password baru"; }
         else if (route.path === "/affiliate") { page = <AffiliateHome />; title = "Dashboard Affiliate"; }
         else if (seg[0] === "affiliate" && seg[1]) { page = <AffiliatePage code={normalizeRefCode(decodeURIComponent(seg[1]))} token={route.params.get("t")} />; title = "Affiliate"; }
