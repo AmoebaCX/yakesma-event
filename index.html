@@ -590,6 +590,11 @@
       }
       function getAccount() { return safeParse(store.getItem(ACC_KEY), null); }
       function saveAccount(acc) { store.setItem(ACC_KEY, JSON.stringify(acc)); }
+      /** Batas bayar: dari server (sudah termasuk perpanjangan admin) kalau ada, kalau tidak 24 jam setelah daftar. */
+      function paymentDeadlineOf(reg) {
+        if (reg.paymentDeadline) return new Date(reg.paymentDeadline);
+        return reg.createdAt ? new Date(new Date(reg.createdAt).getTime() + 24 * 3600 * 1000) : null;
+      }
       /** Bagian data server yang berbeda dari cache lokal (status, klaim bayar, kode unik, total) — null kalau sama. */
       function serverPatch(local, d) {
         const patch = {};
@@ -597,6 +602,7 @@
         if ((d.cancelReason || null) !== (local.cancelReason || null)) patch.cancelReason = d.cancelReason || null;
         if ((d.paymentClaimedAt || null) !== (local.paymentClaimedAt || null)) patch.paymentClaimedAt = d.paymentClaimedAt || null;
         if ((d.uniqueCode || null) !== (local.uniqueCode || null)) patch.uniqueCode = d.uniqueCode || null;
+        if ("paymentDeadline" in d && (d.paymentDeadline || null) !== (local.paymentDeadline || null)) patch.paymentDeadline = d.paymentDeadline || null;
         if (d.totalAmount && d.totalAmount !== local.total) patch.total = d.totalAmount;
         if (d.createdAt && d.createdAt !== local.createdAt) patch.createdAt = d.createdAt;
         if (d.location && d.location !== local.location && !local.order) patch.location = d.location;
@@ -621,6 +627,7 @@
           packageName: d.packageName || "",
           code: d.ticketCode, paymentStatus: d.paymentStatus, paymentUrl: null,
           uniqueCode: d.uniqueCode || null, paymentClaimedAt: d.paymentClaimedAt || null, cancelReason: d.cancelReason || null,
+          paymentDeadline: d.paymentDeadline || null,
           eventDate: d.eventDate,
           location: d.location || (ev ? eventPlace(ev) : ""),
           participationMode: d.participationMode || null,
@@ -1551,7 +1558,7 @@
         const claimed = Boolean(reg.paymentClaimedAt);
         const info = qrisInfo(qrisPayloadOf(reg));
         const payload = qrisWithAmount(qrisPayloadOf(reg), reg.total);
-        const deadline = reg.createdAt ? new Date(new Date(reg.createdAt).getTime() + 24 * 3600 * 1000) : null;
+        const deadline = paymentDeadlineOf(reg);
         const deadlineText = deadline ? new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(deadline).replace("Minggu", "Ahad") + " WIB" : "";
 
         useEffect(() => {
@@ -1644,7 +1651,7 @@
         const [claimError, setClaimError] = useState("");
         const pay = reg.payment || {};
         const claimed = Boolean(reg.paymentClaimedAt);
-        const deadline = reg.createdAt ? new Date(new Date(reg.createdAt).getTime() + 24 * 3600 * 1000) : null;
+        const deadline = paymentDeadlineOf(reg);
         const deadlineText = deadline ? new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(deadline).replace("Minggu", "Ahad") + " WIB" : "";
         async function sudahBayar() {
           setClaiming(true); setClaimError("");
@@ -5470,6 +5477,7 @@
         const reg = data ? {
           code: data.ticketCode || code, total: data.totalAmount, email: proof && proof.email,
           createdAt: data.createdAt, uniqueCode: data.uniqueCode, paymentClaimedAt: data.paymentClaimedAt,
+          paymentDeadline: data.paymentDeadline || null,
           // Pesanan toko: cara bayar khusus toko. Objek kosong (bukan null) supaya tidak jatuh ke QRIS/rekening lembaga.
           payment: isOrder ? (data.payment || {}) : null,
         } : null;
