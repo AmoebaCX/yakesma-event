@@ -2881,9 +2881,9 @@
 
       function BottomNav({ path }) {
         const ICONS = { home: IconHome, calendar: IconCalendar, ticket: IconTicket, user: IconUser, medal: IconMedal };
-        // Menu "Setor Lari" hanya muncul selama ada event yang mengaktifkan setor bukti lari di admin.
+        // Menu "Finisher" (halaman Finisher Submission) hanya muncul selama ada event yang mengaktifkan setor bukti lari di admin.
         const items = EVENTS.some((e) => e.runSubmission)
-          ? NAV.slice(0, 3).concat({ href: "/setor-lari", label: "Finisher Submission", icon: "medal" }, NAV.slice(3))
+          ? NAV.slice(0, 3).concat({ href: "/setor-lari", label: "Finisher", icon: "medal" }, NAV.slice(3))
           : NAV;
         return (
           <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-black/5 bg-white/95 backdrop-blur-md">
@@ -2895,7 +2895,7 @@
                   <Link key={item.href} to={item.href} className="relative flex flex-col items-center gap-1 py-2.5">
                     {active && <span className="absolute top-0 h-0.5 w-10 rounded-full bg-brand" />}
                     <Icon className={active ? "size-6 text-brand" : "size-6 text-ink/45"} strokeWidth={active ? 2.1 : 1.8} />
-                    <span className={"text-[11px] font-medium " + (active ? "text-brand" : "text-ink/50")}>{item.label}</span>
+                    <span className={"block max-w-full truncate whitespace-nowrap px-1 text-[11px] font-medium leading-tight " + (active ? "text-brand" : "text-ink/50")}>{item.label}</span>
                   </Link>
                 );
               })}
