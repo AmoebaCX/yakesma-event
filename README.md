@@ -60,6 +60,29 @@ manual, dan **Ekspor CSV**.
 > terjangkau. **Pendaftaran** disimpan terpisah di tabel `registrations` —
 > lihat [`../yakesma-api/README.md`](../yakesma-api/README.md).
 
+### Mengubah panel admin (ada langkah build)
+
+Sejak Desember 2026 panel admin **tidak lagi memuat skrip dari CDN**. React
+dibundel, JSX dan Tailwind dikompilasi, lalu halaman dikunci dengan
+Content-Security-Policy ketat (`script-src 'self'`, tanpa `unsafe-eval` /
+`unsafe-inline`). Akibatnya:
+
+- **Edit sumbernya**, bukan hasil build: `admin/src/app.jsx` (kode),
+  `admin/src/app.css` (CSS tambahan), `admin/src/tailwind.config.cjs` (warna/font).
+- Lalu jalankan:
+
+  ```bash
+  npm install          # sekali saja
+  npm run build:admin  # menulis admin/app.js + admin/app.css, memperbarui versi & SRI di admin/index.html
+  ```
+
+- Commit/unggah **tiga file** ini bersama-sama: `admin/index.html`,
+  `admin/app.js`, `admin/app.css`. Kalau hanya sebagian yang terunggah, hash
+  SRI tidak cocok dan panel admin tampil kosong.
+- Menambah layanan luar (API lain, font, CDN gambar)? Tambahkan domainnya di
+  tag `Content-Security-Policy` di `admin/index.html`; kalau tidak, browser
+  memblokirnya.
+
 ## Kustomisasi
 
 Cara yang benar: lewat **panel admin** (tab Event/Pengaturan) — simpan langsung
@@ -77,7 +100,8 @@ tayang, tak ada file untuk diedit manual. Tapi kalau perlu tahu strukturnya:
 
 ## Untuk produksi
 
-CDN Play Tailwind & Babel-in-browser cocok untuk demo/internal. Untuk produksi,
-kompilasi Tailwind (Tailwind CLI/PostCSS) dan pre-compile JSX. Versi berbasis
+CDN Play Tailwind & Babel-in-browser cocok untuk demo/internal. Panel admin
+sudah dikompilasi (lihat "Mengubah panel admin"); situs publik `index.html`
+masih memakai CDN dan bisa dipindah ke pola yang sama. Versi berbasis
 framework juga tersedia di folder `../event-platform` (Next.js) untuk di-build
 di mesin yang mendukung native tooling.

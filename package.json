@@ -1,0 +1,14 @@
+{
+  "name": "yakesma-event",
+  "private": true,
+  "description": "Situs statis YAKESMA. Hanya panel admin yang punya langkah build (lihat README).",
+  "scripts": {
+    "build:admin": "node scripts/build-admin.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "tailwindcss": "3.4.17"
+  }
+}
