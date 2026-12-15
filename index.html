@@ -493,6 +493,9 @@
       applyContent(readCachedContent());
 
       const getEvent = (slug) => EVENTS.find((e) => e.slug === slug);
+      /** Event yang tampil di daftar publik. Event "disembunyikan" di admin tetap ada di EVENTS supaya tiket,
+       *  Setor Lari, sertifikat, dan halaman bayar peserta lamanya tetap jalan. */
+      const listedEvents = () => EVENTS.filter((e) => !e.hidden);
       /** "Terisi" = peserta terkonfirmasi otomatis (Lunas + Gratis, dari API) + angka manual dari admin. */
       const registeredCount = (e) => (Number(e.registered) || 0) + (Number(e.confirmedCount) || 0);
 
@@ -587,6 +590,11 @@
       }
       function getAccount() { return safeParse(store.getItem(ACC_KEY), null); }
       function saveAccount(acc) { store.setItem(ACC_KEY, JSON.stringify(acc)); }
+      /** Batas bayar: dari server (sudah termasuk perpanjangan admin) kalau ada, kalau tidak 24 jam setelah daftar. */
+      function paymentDeadlineOf(reg) {
+        if (reg.paymentDeadline) return new Date(reg.paymentDeadline);
+        return reg.createdAt ? new Date(new Date(reg.createdAt).getTime() + 24 * 3600 * 1000) : null;
+      }
       /** Bagian data server yang berbeda dari cache lokal (status, klaim bayar, kode unik, total) — null kalau sama. */
       function serverPatch(local, d) {
         const patch = {};
@@ -594,6 +602,7 @@
         if ((d.cancelReason || null) !== (local.cancelReason || null)) patch.cancelReason = d.cancelReason || null;
         if ((d.paymentClaimedAt || null) !== (local.paymentClaimedAt || null)) patch.paymentClaimedAt = d.paymentClaimedAt || null;
         if ((d.uniqueCode || null) !== (local.uniqueCode || null)) patch.uniqueCode = d.uniqueCode || null;
+        if ("paymentDeadline" in d && (d.paymentDeadline || null) !== (local.paymentDeadline || null)) patch.paymentDeadline = d.paymentDeadline || null;
         if (d.totalAmount && d.totalAmount !== local.total) patch.total = d.totalAmount;
         if (d.createdAt && d.createdAt !== local.createdAt) patch.createdAt = d.createdAt;
         if (d.location && d.location !== local.location && !local.order) patch.location = d.location;
@@ -618,6 +627,7 @@
           packageName: d.packageName || "",
           code: d.ticketCode, paymentStatus: d.paymentStatus, paymentUrl: null,
           uniqueCode: d.uniqueCode || null, paymentClaimedAt: d.paymentClaimedAt || null, cancelReason: d.cancelReason || null,
+          paymentDeadline: d.paymentDeadline || null,
           eventDate: d.eventDate,
           location: d.location || (ev ? eventPlace(ev) : ""),
           participationMode: d.participationMode || null,
@@ -1548,7 +1558,7 @@
         const claimed = Boolean(reg.paymentClaimedAt);
         const info = qrisInfo(qrisPayloadOf(reg));
         const payload = qrisWithAmount(qrisPayloadOf(reg), reg.total);
-        const deadline = reg.createdAt ? new Date(new Date(reg.createdAt).getTime() + 24 * 3600 * 1000) : null;
+        const deadline = paymentDeadlineOf(reg);
         const deadlineText = deadline ? new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(deadline).replace("Minggu", "Ahad") + " WIB" : "";
 
         useEffect(() => {
@@ -1641,7 +1651,7 @@
         const [claimError, setClaimError] = useState("");
         const pay = reg.payment || {};
         const claimed = Boolean(reg.paymentClaimedAt);
-        const deadline = reg.createdAt ? new Date(new Date(reg.createdAt).getTime() + 24 * 3600 * 1000) : null;
+        const deadline = paymentDeadlineOf(reg);
         const deadlineText = deadline ? new Intl.DateTimeFormat("id-ID", { weekday: "long", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta" }).format(deadline).replace("Minggu", "Ahad") + " WIB" : "";
         async function sudahBayar() {
           setClaiming(true); setClaimError("");
@@ -1780,6 +1790,34 @@
         );
       }
 
+      /** Tautan undangan grup WhatsApp peserta untuk event ini (field event groupLink), atau "". */
+      function groupLinkOf(slug) {
+        const ev = getEvent(slug);
+        const link = ev && typeof ev.groupLink === "string" ? ev.groupLink.trim() : "";
+        return /^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9]{10,40}$/.test(link) ? link : "";
+      }
+
+      /** Ajakan masuk grup WhatsApp peserta; hanya untuk tiket aktif (gratis/lunas) dan event yang punya tautan grup. */
+      function GroupLinkBox({ reg, compact }) {
+        const link = groupLinkOf(reg.slug);
+        if (!link || (reg.paymentStatus !== "free" && reg.paymentStatus !== "paid") || reg.order) return null;
+        if (compact) {
+          return (
+            <a href={link} target="_blank" rel="noopener noreferrer" className="mt-3 flex items-center justify-center gap-2 rounded-xl bg-brand px-3 py-2.5 text-xs font-bold text-white transition hover:bg-brand-600">
+              <IconWhatsApp className="size-4" />Masuk Grup WhatsApp Peserta
+            </a>
+          );
+        }
+        return (
+          <div className="rounded-xl bg-brand-50 px-4 py-3.5 text-center">
+            <p className="text-xs leading-relaxed text-ink/70">Silakan bergabung ke grup WhatsApp resmi peserta untuk mendapatkan informasi jadwal, materi, dan agenda pelatihan.</p>
+            <a href={link} target="_blank" rel="noopener noreferrer" className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-600">
+              <IconWhatsApp className="size-4" />Masuk Grup WhatsApp Peserta
+            </a>
+          </div>
+        );
+      }
+
       // Frasa "saya peserta terdaftar" adalah trigger BalesOtomatis untuk menu utama CS — jangan diubah tanpa menyesuaikan trigger-nya.
       function csWhatsAppUrl(reg) {
         const text = "Halo YAKESMA, saya peserta terdaftar " + reg.title + ".\nKode tiket: " + reg.code;
@@ -1825,6 +1863,7 @@
                 {!free && <TicketRow label="Total" value={formatRupiah(reg.total)} strong />}
               </dl>
               <RacepackInfo reg={reg} />
+              <GroupLinkBox reg={reg} />
               {SITE.whatsapp && !pending && (
                 <a href={csWhatsAppUrl(reg)} target="_blank" rel="noopener noreferrer" className="flex w-full items-center justify-center gap-2 rounded-xl border border-brand px-4 py-3 text-sm font-bold text-brand transition hover:bg-brand-50">
                   <IconWhatsApp className="size-4" />Hubungi CS via WhatsApp
@@ -2199,18 +2238,13 @@
         );
       }
 
-      /** Teks pilihan Offline yang ditetapkan panitia, per slug event (19 Nov 2026). */
-      const OFFLINE_DESC = {
-        "run-for-palestine": "Tanpa Ongkir | Ambil Langsung di Race Pack Collection \u2013 Masjid An-Nur Menara Mandiri",
-      };
-
       /** Event hybrid: peserta memilih ikut offline (datang ke lokasi) atau online (virtual). */
       function ModePicker({ event, value, onChange }) {
         const racepack = eventHasRacepack(event);
-        // Teks pilihan Offline: yang ditetapkan panitia per event (OFFLINE_DESC), selain itu disusun dari data RPC/lokasi di admin.
+        // Teks pilihan Offline disusun dari data RPC/lokasi di admin, jadi ikut berubah saat panitia mengganti lokasi RPC.
         const offlineDesc = !racepack
           ? "Datang ke " + (eventPlace(event) || "lokasi event") + "."
-          : OFFLINE_DESC[event.slug] || "Tanpa Ongkir | Ambil Langsung di Race Pack Collection \u2013 " + (event.rpcLocation || event.location || "lokasi event");
+          : "Tanpa Ongkir | Ambil Langsung di Race Pack Collection \u2013 " + (event.rpcLocation || event.location || "lokasi event");
         const opts = [
           { id: "offline", icon: IconMapPin, title: "Offline", desc: offlineDesc },
           { id: "online", icon: IconGlobe, title: "Online (virtual)", desc: "Lari di mana saja" + (racepack ? ". Racepack dikirim ke alamat Anda (+ ongkir)." : ".") },
@@ -2847,9 +2881,9 @@
 
       function BottomNav({ path }) {
         const ICONS = { home: IconHome, calendar: IconCalendar, ticket: IconTicket, user: IconUser, medal: IconMedal };
-        // Menu "Setor Lari" hanya muncul selama ada event yang mengaktifkan setor bukti lari di admin.
+        // Menu "Finisher" (halaman Finisher Submission) hanya muncul selama ada event yang mengaktifkan setor bukti lari di admin.
         const items = EVENTS.some((e) => e.runSubmission)
-          ? NAV.slice(0, 3).concat({ href: "/setor-lari", label: "Setor Lari", icon: "medal" }, NAV.slice(3))
+          ? NAV.slice(0, 3).concat({ href: "/setor-lari", label: "Finisher", icon: "medal" }, NAV.slice(3))
           : NAV;
         return (
           <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-black/5 bg-white/95 backdrop-blur-md">
@@ -2861,7 +2895,7 @@
                   <Link key={item.href} to={item.href} className="relative flex flex-col items-center gap-1 py-2.5">
                     {active && <span className="absolute top-0 h-0.5 w-10 rounded-full bg-brand" />}
                     <Icon className={active ? "size-6 text-brand" : "size-6 text-ink/45"} strokeWidth={active ? 2.1 : 1.8} />
-                    <span className={"text-[11px] font-medium " + (active ? "text-brand" : "text-ink/50")}>{item.label}</span>
+                    <span className={"block max-w-full truncate whitespace-nowrap px-1 text-[11px] font-medium leading-tight " + (active ? "text-brand" : "text-ink/50")}>{item.label}</span>
                   </Link>
                 );
               })}
@@ -2884,10 +2918,11 @@
       }
 
       function Home() {
-        const upcoming = [...EVENTS].sort(compareEventsForList);
+        const listed = listedEvents();
+        const upcoming = [...listed].sort(compareEventsForList);
         const terbaru = upcoming.slice(0, 6);
-        const totalPeserta = EVENTS.reduce((s, e) => s + registeredCount(e), 0);
-        const eventAktifCount = EVENTS.filter((e) => !isEventFinished(e)).length;
+        const totalPeserta = listed.reduce((s, e) => s + registeredCount(e), 0);
+        const eventAktifCount = listed.filter((e) => !isEventFinished(e)).length;
         return (
           <Container className="space-y-10">
             <section className="animate-in relative overflow-hidden rounded-3xl p-6 text-white shadow-lg shadow-brand/15 sm:p-9" style={{ backgroundImage: `linear-gradient(135deg,${SITE.colors.green},${SITE.colors.dark})` }}>
@@ -2935,7 +2970,7 @@
               <h1 className="text-2xl font-extrabold text-brand-dark sm:text-3xl">Semua Event</h1>
               <p className="mt-1 text-sm text-ink/60">Temukan program kebaikan yang tepat untuk Anda dan keluarga.</p>
             </header>
-            <EventBrowser key={initial || "semua"} events={EVENTS} initialCategory={initial} />
+            <EventBrowser key={initial || "semua"} events={listedEvents()} initialCategory={initial} />
           </Container>
         );
       }
@@ -3319,6 +3354,7 @@
                             <p className="flex items-center gap-1.5"><IconMapPin className="size-4 text-brand" /><span className="truncate">{r.location}</span></p>
                           </div>
                           {r.racepackMethod && <div className="mt-3"><RacepackInfo reg={r} /></div>}
+                          <GroupLinkBox reg={r} compact />
                           {r.paymentStatus === "cancelled" && r.cancelReason === "expired" && (
                             <p className="mt-3 rounded-lg bg-orange/10 px-3 py-2 text-xs text-ink/70">
                               Pesanan dibatalkan otomatis karena belum dibayar dalam 24 jam. Sudah transfer?{" "}
@@ -3329,7 +3365,7 @@
                           {runState && runState !== "before" && (
                             <button type="button" onClick={() => { saveRunAccess({ ticketCode: r.code, email: r.email }); navigate("/setor-lari"); }}
                               className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white transition hover:bg-brand-600">
-                              <IconMedal className="size-5" />{runState === "open" ? "Setor Bukti Lari" : "Hasil & Sertifikat"}
+                              <IconMedal className="size-5" />{runState === "open" ? "Finisher Submission" : "Hasil & Sertifikat"}
                             </button>
                           )}
                           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-t border-brand-50 pt-3">
@@ -3681,8 +3717,10 @@
       function runSubmissionState(event) {
         if (!event || !event.runSubmission) return null;
         const today = todayIsoWIB();
-        const closes = event.submissionEnd || event.dateEnd || event.date;
-        return today < event.date ? "before" : today > closes ? "closed" : "open";
+        const opens = event.submissionStart || event.date;
+        const periodEnd = event.dateEnd || event.date;
+        const closes = event.submissionEnd || (periodEnd > opens ? periodEnd : opens);
+        return today < opens ? "before" : today > closes ? "closed" : "open";
       }
       function formatDurasi(sec) {
         const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
@@ -3984,25 +4022,27 @@
       function RunEventCta({ event }) {
         const state = runSubmissionState(event);
         if (!state) return null;
-        const closes = event.submissionEnd || event.dateEnd || event.date;
+        const opens = event.submissionStart || event.date;
+        const periodEnd = event.dateEnd || event.date;
+        const closes = event.submissionEnd || (periodEnd > opens ? periodEnd : opens);
         return (
           <div className="rounded-2xl border border-brand-100 bg-white p-5 shadow-sm">
             <div className="flex items-start gap-3">
               <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand"><IconMedal className="size-6" /></span>
               <div className="min-w-0">
-                <p className="font-extrabold text-brand-dark">{state === "closed" ? "Hasil Lari & Sertifikat" : "Setor Bukti Lari"}</p>
+                <p className="font-extrabold text-brand-dark">{state === "closed" ? "Hasil Lari & Sertifikat" : "Finisher Submission"}</p>
                 <p className="mt-1 text-sm text-ink/60">
                   {state === "before"
-                    ? "Setor hasil lari dibuka mulai " + formatTanggalPendek(event.date) + ". Setelah setor, Anda bisa melihat peringkat dan mengunduh e-sertifikat."
+                    ? "Finisher Submission dibuka mulai " + formatTanggalPendek(opens) + ". Setelah mengirim, Anda bisa melihat peringkat dan mengunduh e-sertifikat."
                     : state === "open"
-                      ? "Sudah lari? Setor screenshot hasil lari Anda sampai " + formatTanggalPendek(closes) + ", lalu lihat peringkat dan unduh e-sertifikat."
-                      : "Periode setor sudah berakhir. Peserta yang sudah setor tetap bisa melihat peringkat dan mengunduh e-sertifikat."}
+                      ? "Sudah lari? Kirim screenshot hasil lari Anda sampai " + formatTanggalPendek(closes) + ", lalu lihat peringkat dan unduh e-sertifikat."
+                      : "Periode Finisher Submission sudah berakhir. Peserta yang sudah mengirim tetap bisa melihat peringkat dan mengunduh e-sertifikat."}
                 </p>
               </div>
             </div>
             {state !== "before" && (
               <Link to="/setor-lari" className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-600">
-                <IconMedal className="size-5" />{state === "open" ? "Setor Bukti Lari" : "Lihat Hasil & Sertifikat"}
+                <IconMedal className="size-5" />{state === "open" ? "Finisher Submission" : "Lihat Hasil & Sertifikat"}
               </Link>
             )}
           </div>
@@ -4014,8 +4054,8 @@
         return (
           <section className="animate-in relative overflow-hidden rounded-3xl p-6 text-white shadow-lg shadow-brand/15 sm:p-8" style={{ backgroundImage: `linear-gradient(135deg,${SITE.colors.green},${SITE.colors.dark})` }}>
             <span className="absolute -right-6 -top-6 grid size-32 place-items-center rounded-full bg-white/10"><IconMedal className="size-16 text-white/40" /></span>
-            <h1 className="relative text-2xl font-extrabold sm:text-3xl">Setor Bukti Lari</h1>
-            <p className="relative mt-1.5 max-w-md text-sm text-white/85">Setor hasil lari virtual Anda, lihat posisi di papan peringkat, dan unduh e-sertifikat finisher.</p>
+            <h1 className="relative text-2xl font-extrabold sm:text-3xl">Finisher Submission</h1>
+            <p className="relative mt-1.5 max-w-md text-sm text-white/85">Kirim hasil lari virtual Anda, lihat posisi di papan peringkat, dan unduh e-sertifikat finisher.</p>
             <div className="relative mt-5 grid grid-cols-3 gap-2">
               {steps.map(([n, label]) => (
                 <div key={n} className="rounded-xl px-2.5 py-2.5 backdrop-blur" style={{ backgroundColor: "rgba(255,255,255,0.12)" }}>
@@ -4296,7 +4336,7 @@
               </div>
               {accepted ? <span className="shrink-0 rounded-full bg-brand px-2.5 py-1 text-[11px] font-bold text-white">Finisher</span>
                 : rejected ? <span className="shrink-0 rounded-full bg-orange/15 px-2.5 py-1 text-[11px] font-bold text-orange">Ditolak</span>
-                : <span className="shrink-0 rounded-full bg-ink/10 px-2.5 py-1 text-[11px] font-bold text-ink/50">Belum setor</span>}
+                : <span className="shrink-0 rounded-full bg-ink/10 px-2.5 py-1 text-[11px] font-bold text-ink/50">Belum kirim</span>}
             </div>
 
             <div className="space-y-4 p-5">
@@ -4341,7 +4381,7 @@
                     <div className="rounded-xl border border-orange/30 bg-orange/5 p-3.5 text-sm">
                       <p className="font-bold text-orange">Hasil lari ditolak panitia</p>
                       <p className="mt-1 text-ink/70">{submission.rejectReason}</p>
-                      <p className="mt-1.5 text-xs text-ink/50">{win.open ? "Silakan setor ulang dengan data dan screenshot yang benar." : "Periode setor sudah berakhir. Hubungi panitia lewat WhatsApp bila ada pertanyaan."}</p>
+                      <p className="mt-1.5 text-xs text-ink/50">{win.open ? "Silakan kirim ulang dengan data dan screenshot yang benar." : "Periode Finisher Submission sudah berakhir. Hubungi panitia lewat WhatsApp bila ada pertanyaan."}</p>
                     </div>
                   )}
 
@@ -4372,17 +4412,17 @@
                       className={rejected
                         ? "flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-600"
                         : "w-full text-center text-sm font-semibold text-ink/50 hover:text-brand-dark"}>
-                      {rejected ? "Setor Ulang Bukti Lari" : "Ubah hasil lari"}
+                      {rejected ? "Kirim Ulang Finisher Submission" : "Ubah hasil lari"}
                     </button>
                   )}
                 </React.Fragment>
               ) : win.state === "before" ? (
-                <p className="text-sm text-ink/60">Setor bukti lari dibuka mulai <b>{formatTanggalPendek(win.opensOn)}</b>.</p>
+                <p className="text-sm text-ink/60">Finisher Submission dibuka mulai <b>{formatTanggalPendek(win.opensOn)}</b>.</p>
               ) : win.state === "closed" ? (
-                <p className="text-sm text-ink/60">Periode setor bukti lari sudah berakhir pada {formatTanggalPendek(win.closesOn)}.</p>
+                <p className="text-sm text-ink/60">Periode Finisher Submission sudah berakhir pada {formatTanggalPendek(win.closesOn)}.</p>
               ) : (
                 <button type="button" onClick={() => setEditing(true)} className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white transition hover:bg-brand-600">
-                  <IconUpload className="size-5" />Setor Bukti Lari
+                  <IconUpload className="size-5" />Kirim Finisher Submission
                 </button>
               )}
             </div>
@@ -4461,10 +4501,10 @@
         }
 
         const banner = win.state === "open"
-          ? { cls: "bg-brand-50 text-brand-dark", text: "Periode setor dibuka sampai " + formatTanggalPendek(win.closesOn) + ". Hasil bisa diubah selama periode masih berlangsung." }
+          ? { cls: "bg-brand-50 text-brand-dark", text: "Finisher Submission dibuka sampai " + formatTanggalPendek(win.closesOn) + ". Hasil bisa diubah selama periode masih berlangsung." }
           : win.state === "before"
-            ? { cls: "bg-gold/15 text-brand-dark", text: "Setor bukti lari dibuka mulai " + formatTanggalPendek(win.opensOn) + "." }
-            : { cls: "bg-ink/5 text-ink/60", text: "Periode setor berakhir pada " + formatTanggalPendek(win.closesOn) + ". Sertifikat tetap bisa diunduh." };
+            ? { cls: "bg-gold/15 text-brand-dark", text: "Finisher Submission dibuka mulai " + formatTanggalPendek(win.opensOn) + "." }
+            : { cls: "bg-ink/5 text-ink/60", text: "Periode Finisher Submission berakhir pada " + formatTanggalPendek(win.closesOn) + ". Sertifikat tetap bisa diunduh." };
 
         return (
           <div className="space-y-4">
@@ -4493,7 +4533,7 @@
                 <p className="mt-3 font-extrabold text-brand-dark">Papan Peringkat</p>
                 <p className="mx-auto mt-1 max-w-xs text-sm text-ink/60">
                   {board && board.stats.finishers > 0
-                    ? board.stats.finishers.toLocaleString("id-ID") + " peserta sudah finish. Setor bukti lari Anda untuk melihat posisi Anda di papan peringkat."
+                    ? board.stats.finishers.toLocaleString("id-ID") + " peserta sudah finish. Kirim Finisher Submission Anda untuk melihat posisi Anda di papan peringkat."
                     : "Papan peringkat terbuka setelah Anda menyetor bukti lari."}
                 </p>
               </section>
@@ -4695,6 +4735,57 @@
                     className={"h-1.5 rounded-full transition-all " + (i === idx ? "w-5 bg-white" : "w-1.5 bg-white/60")} />
                 ))}
               </div>
+            )}
+          </div>
+        );
+      }
+
+      /**
+       * Foto utama produk yang bisa digeser dengan jari/trackpad (scroll-snap, seperti BannerSlider).
+       * `at` = foto yang sedang dipilih (thumbnail/pilihan desain menggulir ke sana); setelah geseran berhenti,
+       * `onPick(i)` dipanggil sekali, jadi foto yang dilewati saat menggeser tidak ikut memilih desain.
+       */
+      function GeserFotoProduk({ images, at, onPick, alt, children }) {
+        const ref = useRef(null);
+        const timer = useRef(0);
+        const pickRef = useRef(onPick);
+        const atRef = useRef(at);
+        pickRef.current = onPick;
+        atRef.current = at;
+        const [shown, setShown] = useState(at);
+        useEffect(() => {
+          const el = ref.current;
+          setShown(at);
+          if (!el) return;
+          const w = Math.max(1, el.clientWidth);
+          if (Math.round(el.scrollLeft / w) !== at) el.scrollTo({ left: at * w, behavior: "smooth" });
+        }, [at]);
+        useEffect(() => () => clearTimeout(timer.current), []);
+        const onScroll = (e) => {
+          const el = e.currentTarget;
+          setShown(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));
+          clearTimeout(timer.current);
+          timer.current = setTimeout(() => {
+            const i = Math.round(el.scrollLeft / Math.max(1, el.clientWidth));
+            if (i !== atRef.current && i >= 0 && i < el.children.length) pickRef.current(i);
+          }, 140);
+        };
+        const list = images.length ? images : [""];
+        return (
+          <div className="relative aspect-square w-full min-w-0 overflow-hidden rounded-2xl border border-brand-100 bg-brand-50">
+            <div ref={ref} onScroll={onScroll}
+              className="flex h-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+              {list.map((src, i) => (
+                <div key={i} className="h-full w-full shrink-0 snap-center snap-always">
+                  <ProductImage src={src} alt={i === 0 ? alt : (alt ? alt + " – foto " + (i + 1) : "")} />
+                </div>
+              ))}
+            </div>
+            {children}
+            {list.length > 1 && (
+              <span className="pointer-events-none absolute bottom-3 right-3 rounded-full bg-ink/55 px-2.5 py-0.5 text-xs font-semibold text-white" aria-hidden="true">
+                {Math.min(shown, list.length - 1) + 1}/{list.length}
+              </span>
             )}
           </div>
         );
@@ -4931,11 +5022,10 @@
           <Container className="space-y-6">
             <StoreTopBar slug={slug} back={back} backLabel="Kembali ke toko" />
             <div className="grid gap-6 md:grid-cols-2 md:gap-8">
-              <div className="space-y-3">
-                <div className="relative aspect-square overflow-hidden rounded-2xl border border-brand-100 bg-brand-50">
-                  <ProductImage src={gallery[imgAt] || gallery[0]} alt={product.name} />
-                  {disc > 0 && <span className="absolute left-3 top-3 rounded-md bg-orange px-2 py-0.5 text-xs font-extrabold text-white">-{disc}%</span>}
-                </div>
+              <div className="min-w-0 space-y-3">
+                <GeserFotoProduk key={product.id} images={gallery} at={gallery[imgAt] ? imgAt : 0} onPick={lihatFoto} alt={product.name}>
+                  {disc > 0 && <span className="pointer-events-none absolute left-3 top-3 rounded-md bg-orange px-2 py-0.5 text-xs font-extrabold text-white">-{disc}%</span>}
+                </GeserFotoProduk>
                 {gallery.length > 1 && (
                   <div className="flex gap-2 overflow-x-auto pb-1">
                     {gallery.map((src, i) => (
@@ -5387,6 +5477,7 @@
         const reg = data ? {
           code: data.ticketCode || code, total: data.totalAmount, email: proof && proof.email,
           createdAt: data.createdAt, uniqueCode: data.uniqueCode, paymentClaimedAt: data.paymentClaimedAt,
+          paymentDeadline: data.paymentDeadline || null,
           // Pesanan toko: cara bayar khusus toko. Objek kosong (bukan null) supaya tidak jatuh ke QRIS/rekening lembaga.
           payment: isOrder ? (data.payment || {}) : null,
         } : null;
@@ -5760,15 +5851,17 @@
         else if (route.path === "/event") { page = <EventList kategori={route.params.get("kategori")} />; title = "Event"; }
         else if (seg[0] === "event" && seg[1]) {
           const ev = getEvent(seg[1]);
+          // Event yang disembunyikan admin: halaman event, pendaftaran, dan toko tidak bisa dibuka publik.
+          if (ev && ev.hidden) { page = <NotFound />; title = "Event tidak ditemukan"; }
           // Event toko: katalog, halaman produk, dan keranjang menggantikan halaman detail + form pendaftaran.
-          if (ev && ev.store && seg[2] === "produk" && seg[3]) { page = <ProductPage slug={seg[1]} productId={decodeURIComponent(seg[3])} />; title = ev.title; }
+          else if (ev && ev.store && seg[2] === "produk" && seg[3]) { page = <ProductPage slug={seg[1]} productId={decodeURIComponent(seg[3])} />; title = ev.title; }
           else if (ev && ev.store && seg[2] === "keranjang") { page = <CartPage slug={seg[1]} />; title = "Keranjang · " + ev.title; }
           else if (ev && ev.store) { page = <StorePage slug={seg[1]} />; title = ev.title; }
           else { page = <EventDetail slug={seg[1]} paket={route.params.get("paket")} />; title = ev ? ev.title : "Event tidak ditemukan"; }
         }
         else if (route.path === "/event-saya") { page = <EventSaya />; title = "Event Saya"; }
         else if (route.path === "/akun") { page = <Akun />; title = "Akun"; }
-        else if (route.path === "/setor-lari") { page = <SetorLari />; title = "Setor Lari"; }
+        else if (route.path === "/setor-lari") { page = <SetorLari />; title = "Finisher Submission"; }
         else if (route.path === "/reset-password") { page = <ResetPassword u={route.params.get("u")} x={route.params.get("x")} t={route.params.get("t")} />; title = "Buat password baru"; }
         else if (route.path === "/affiliate") { page = <AffiliateHome />; title = "Dashboard Affiliate"; }
         else if (seg[0] === "affiliate" && seg[1]) { page = <AffiliatePage code={normalizeRefCode(decodeURIComponent(seg[1]))} token={route.params.get("t")} />; title = "Affiliate"; }
